@@ -78,7 +78,7 @@ backend/   app.py           – FastAPI + WebSocket SOC servisi (tespit + imzala
 panel/     index.html       – canlı SOC paneli (tarayıcı)
 tools/     gcs_signed.py    – imzalı komut gönderen meşru operatör
            monitor.py       – bağımsız telemetri/anomali konsolu
-docs/      proje, uygulama, demo, eşleme, soru ve kurulum belgeleri
+docs/      proje, uygulama, demo, eşleme ve kurulum belgeleri
 ```
 
 ## ⚙️ Kurulum
@@ -181,7 +181,6 @@ export LLM_MODEL=...              # örn. gpt-4o-mini
 | [UYGULAMA.md](docs/UYGULAMA.md) | Teknik uygulama ayrıntıları |
 | [DEMO.md](docs/DEMO.md) | Canlı sunum senaryosu |
 | [ESLEME.md](docs/ESLEME.md) | MITRE + ders + BG Rehberi eşlemesi |
-| [SORULAR.md](docs/SORULAR.md) | Çoktan seçmeli sınav soruları |
 | [WINDOWS-KURULUM.md](docs/WINDOWS-KURULUM.md) | Windows kurulum rehberi |
 
 ## 👥 Geliştiriciler
