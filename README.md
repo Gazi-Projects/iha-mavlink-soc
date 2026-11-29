@@ -18,6 +18,12 @@
 [Dokümanlar](#-dokümanlar) •
 [Geliştiriciler](#-geliştiriciler)
 
+<br>
+
+![SOC Paneli](docs/panel.png)
+
+<sub>Canlı SOC paneli: uçuş ekranı, telemetri, olay akışı, yapay zeka raporu ve savunma anahtarı</sub>
+
 </div>
 
 ---
