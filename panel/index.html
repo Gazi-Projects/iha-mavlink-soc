@@ -6,144 +6,278 @@
 <title>İHA SOC Paneli</title>
 <style>
   :root{
-    --bg:#0b1020; --panel:#131a2e; --line:#243049; --txt:#e6ecf5; --muted:#8c9ac0;
-    --kritik:#ff4d4f; --yuksek:#ff9f43; --orta:#ffd43b; --ok:#2ecc71; --acc:#4da3ff;
+    --bg:#0b1020; --panel:#141b30; --panel2:#0e1526; --line:#243049;
+    --txt:#e6ecf5; --muted:#8c9ac0;
+    --kritik:#ff4d4f; --yuksek:#ff9f43; --orta:#ffd43b; --bilgi:#4da3ff;
+    --ok:#2ecc71; --acc:#4da3ff;
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--txt);
-       font-family:Segoe UI,system-ui,Arial,sans-serif}
-  header{padding:14px 20px;border-bottom:1px solid var(--line);
-         display:flex;align-items:center;gap:14px}
-  header h1{font-size:18px;margin:0}
-  .dot{width:10px;height:10px;border-radius:50%;background:var(--ok);
-       box-shadow:0 0 10px var(--ok)}
-  .wrap{display:grid;grid-template-columns:320px 1fr;gap:16px;padding:16px}
-  .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
-  .card h2{font-size:13px;margin:0 0 10px;color:var(--muted);
-           text-transform:uppercase;letter-spacing:.5px}
-  .tile{display:flex;justify-content:space-between;padding:7px 0;border-bottom:1px solid var(--line)}
-  .tile:last-child{border-bottom:0}
-  .tile b{font-variant-numeric:tabular-nums}
-  .stat{display:flex;gap:18px;margin-top:6px}
-  .stat div{font-size:22px;font-weight:700}
-  .stat span{display:block;font-size:11px;color:var(--muted);font-weight:400}
-  table{width:100%;border-collapse:collapse;font-size:13px}
-  th,td{text-align:left;padding:7px 8px;border-bottom:1px solid var(--line);vertical-align:top}
-  th{color:var(--muted);font-weight:600;font-size:11px;text-transform:uppercase}
-  .sev{font-weight:700;padding:2px 8px;border-radius:20px;font-size:11px;white-space:nowrap}
-  .KRITIK{background:rgba(255,77,79,.15);color:var(--kritik)}
-  .YUKSEK{background:rgba(255,159,67,.15);color:var(--yuksek)}
-  .ORTA{background:rgba(255,212,59,.15);color:var(--orta)}
-  .ENGELLENDI{background:rgba(46,204,113,.18);color:var(--ok)}
-  .defbtn{margin-left:auto;display:flex;align-items:center;gap:10px}
-  .defbtn button{background:var(--line);color:var(--txt);border:1px solid var(--line);
-    padding:7px 14px;border-radius:8px;cursor:pointer;font-weight:600}
-  .defbtn button.on{background:rgba(46,204,113,.2);border-color:var(--ok);color:var(--ok)}
-  .defbtn .lbl{font-size:12px;color:var(--muted)}
-  .mitre{color:var(--muted);font-size:11px}
-  #ai{white-space:pre-wrap;line-height:1.5;font-size:13px;min-height:60px;color:#dbe6ff}
+       font-family:Segoe UI,system-ui,Arial,sans-serif;font-size:14px}
+  header{padding:14px 22px;border-bottom:1px solid var(--line);
+         display:flex;align-items:center;gap:14px;background:var(--panel2)}
+  header h1{font-size:17px;margin:0;font-weight:600}
+  .dot{width:9px;height:9px;border-radius:50%;background:var(--muted);transition:.3s}
+  .dot.on{background:var(--ok);box-shadow:0 0 10px var(--ok)}
+  #conn{font-size:12px;color:var(--muted)}
+  .def{margin-left:auto;display:flex;align-items:center;gap:10px}
+  .def .lbl{font-size:13px;color:var(--muted)}
+  .switch{position:relative;width:52px;height:28px;cursor:pointer}
+  .switch input{display:none}
+  .slider{position:absolute;inset:0;background:var(--line);border-radius:28px;transition:.2s}
+  .slider:before{content:"";position:absolute;width:22px;height:22px;left:3px;top:3px;
+    background:#fff;border-radius:50%;transition:.2s}
+  .switch input:checked + .slider{background:var(--ok)}
+  .switch input:checked + .slider:before{transform:translateX(24px)}
+  .defstate{font-size:12px;font-weight:700;width:42px}
+
+  .wrap{display:grid;grid-template-columns:1fr 360px;gap:16px;padding:16px;
+        max-width:1400px;margin:0 auto}
+  @media(max-width:900px){.wrap{grid-template-columns:1fr}}
+  .card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px}
+  .card h2{font-size:12px;margin:0 0 12px;color:var(--muted);
+           text-transform:uppercase;letter-spacing:.6px;font-weight:600}
+  .col{display:flex;flex-direction:column;gap:16px}
+
+  /* Harita / hareket ekrani */
+  #map{width:100%;height:420px;display:block;background:var(--panel2);
+       border-radius:10px;border:1px solid var(--line)}
+  .maphead{display:flex;align-items:center;gap:10px;margin-bottom:12px}
+  .maphead h2{margin:0}
+  .badge{margin-left:auto;font-size:12px;font-weight:700;padding:3px 10px;border-radius:20px}
+  .badge.armed{background:rgba(46,204,113,.16);color:var(--ok)}
+  .badge.disarmed{background:rgba(140,154,192,.16);color:var(--muted)}
+  .legend{display:flex;gap:18px;margin-top:10px;font-size:12px;color:var(--muted);flex-wrap:wrap}
+  .legend span{display:inline-flex;align-items:center;gap:6px}
+  .ik{width:10px;height:10px;border-radius:50%}
+
+  /* Telemetri kutulari */
+  .tgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .metric{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:12px}
+  .metric .k{font-size:11px;color:var(--muted);text-transform:uppercase;letter-spacing:.4px}
+  .metric .v{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums;margin-top:3px}
+  .metric .v small{font-size:13px;font-weight:400;color:var(--muted)}
+
+  .stat{display:flex;gap:10px}
+  .stat .metric{flex:1;text-align:center}
+  .stat .v.red{color:var(--kritik)} .stat .v.grn{color:var(--ok)}
+
+  #ai{white-space:pre-wrap;line-height:1.55;font-size:13px;min-height:72px;color:#dbe6ff}
   #ai .ph{color:var(--muted)}
-  .flash{animation:fl 1s ease}
-  @keyframes fl{from{background:rgba(77,163,255,.18)}to{background:transparent}}
-  .map{position:relative;height:150px;background:#0e1526;border:1px solid var(--line);
-       border-radius:8px;overflow:hidden;margin-top:8px}
-  .drone{position:absolute;width:12px;height:12px;border-radius:50%;background:var(--acc);
-         box-shadow:0 0 12px var(--acc);transform:translate(-50%,-50%);transition:.2s}
-  .drone.spoof{background:var(--kritik);box-shadow:0 0 12px var(--kritik)}
+
+  /* Olay akisi */
+  .events{max-height:340px;overflow:auto}
+  .ev{border:1px solid var(--line);border-left-width:3px;border-radius:8px;
+      padding:9px 11px;margin-bottom:8px;background:var(--panel2)}
+  .ev .top{display:flex;align-items:center;gap:8px;margin-bottom:3px}
+  .ev .tur{font-weight:700;font-size:13px}
+  .ev .zaman{margin-left:auto;font-size:11px;color:var(--muted)}
+  .ev .ac{font-size:12px;color:var(--txt)}
+  .ev .mitre{font-size:11px;color:var(--muted);margin-top:3px}
+  .ev.KRITIK{border-left-color:var(--kritik)} .ev.KRITIK .tur{color:var(--kritik)}
+  .ev.YUKSEK{border-left-color:var(--yuksek)} .ev.YUKSEK .tur{color:var(--yuksek)}
+  .ev.ORTA{border-left-color:var(--orta)} .ev.ORTA .tur{color:var(--orta)}
+  .ev.BILGI{border-left-color:var(--bilgi)} .ev.BILGI .tur{color:var(--bilgi)}
+  .ev.ENGELLENDI{border-left-color:var(--ok)} .ev.ENGELLENDI .tur{color:var(--ok)}
+  .flash{animation:fl 1.1s ease}
+  @keyframes fl{from{background:rgba(77,163,255,.22)}to{background:var(--panel2)}}
+  .empty{color:var(--muted);font-size:13px;padding:6px 2px}
 </style>
 </head>
 <body>
 <header>
   <span class="dot" id="live"></span>
   <h1>İHA SOC — Canlı İzleme ve Tespit</h1>
-  <span class="mitre" id="conn">bağlanıyor…</span>
-  <div class="defbtn">
-    <span class="lbl">Savunma (imzalama):</span>
-    <button id="def" onclick="toggleDef()">KAPALI</button>
+  <span id="conn">bağlanıyor…</span>
+  <div class="def">
+    <span class="lbl">Savunma (imzalama)</span>
+    <label class="switch"><input type="checkbox" id="def" onchange="toggleDef()">
+      <span class="slider"></span></label>
+    <span class="defstate" id="defstate">KAPALI</span>
   </div>
 </header>
 
 <div class="wrap">
-  <div>
+  <!-- SOL: hareket ekrani + ozet -->
+  <div class="col">
     <div class="card">
-      <h2>Drone Telemetri</h2>
-      <div class="tile"><span>Enlem</span><b id="lat">—</b></div>
-      <div class="tile"><span>Boylam</span><b id="lon">—</b></div>
-      <div class="tile"><span>İrtifa</span><b id="alt">—</b></div>
-      <div class="map"><div class="drone" id="drone" style="left:50%;top:70%"></div></div>
-    </div>
-    <div class="card" style="margin-top:16px">
-      <h2>Özet</h2>
-      <div class="stat">
-        <div id="pkt">0<span>paket</span></div>
-        <div id="alr">0<span>alarm</span></div>
+      <div class="maphead">
+        <h2>Uçuş Ekranı</h2>
+        <span class="badge disarmed" id="armed">—</span>
+      </div>
+      <canvas id="map" width="900" height="420"></canvas>
+      <div class="legend">
+        <span><i class="ik" style="background:var(--acc)"></i> drone</span>
+        <span><i class="ik" style="background:#2a3a5c;border:1px solid var(--acc)"></i> uçuş izi</span>
+        <span><i class="ik" style="background:var(--kritik)"></i> sahte GPS konumu</span>
       </div>
     </div>
-    <div class="card" style="margin-top:16px">
-      <h2>🤖 Yapay Zeka Raporu (son olay)</h2>
+
+    <div class="stat">
+      <div class="metric"><div class="k">Paket</div><div class="v" id="pkt">0</div></div>
+      <div class="metric"><div class="k">Alarm</div><div class="v red" id="alr">0</div></div>
+      <div class="metric"><div class="k">Reddedilen</div><div class="v grn" id="red">0</div></div>
+    </div>
+
+    <div class="card">
+      <h2>🤖 Yapay Zeka Raporu — son olay</h2>
       <div id="ai"><span class="ph">Henüz olay yok. Bir saldırı başlatın…</span></div>
     </div>
   </div>
 
-  <div class="card">
-    <h2>Olay Akışı</h2>
-    <table>
-      <thead><tr><th>Zaman</th><th>Tür</th><th>Şiddet</th><th>Açıklama</th><th>Kaynak</th><th>ATT&CK</th></tr></thead>
-      <tbody id="tbody">
-        <tr><td colspan="6" style="color:var(--muted)">Olay bekleniyor…</td></tr>
-      </tbody>
-    </table>
+  <!-- SAG: telemetri + olaylar -->
+  <div class="col">
+    <div class="card">
+      <h2>Telemetri</h2>
+      <div class="tgrid">
+        <div class="metric"><div class="k">İrtifa</div><div class="v" id="alt">—</div></div>
+        <div class="metric"><div class="k">Mod</div><div class="v" id="mode">—</div></div>
+        <div class="metric"><div class="k">Enlem</div><div class="v" id="lat" style="font-size:15px">—</div></div>
+        <div class="metric"><div class="k">Boylam</div><div class="v" id="lon" style="font-size:15px">—</div></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Olay Akışı</h2>
+      <div class="events" id="events"><div class="empty">Olay bekleniyor…</div></div>
+    </div>
   </div>
 </div>
 
 <script>
 const $ = id => document.getElementById(id);
-let bos = true;
+
+/* ---------- Uçuş ekranı (canvas) ---------- */
+const cv = $("map"), cx = cv.getContext("2d");
+let iz = [];            // gerçek uçuş izi [{lat,lon}]
+let drone = null;       // {lat,lon,hdg}
+let sahte = [];         // sahte GPS konumları [{lat,lon,t}]
+
+function fit(pts){
+  // tüm noktaları kapsayan sınırları bul, kenar payı ekle
+  let la=pts.map(p=>p.lat), lo=pts.map(p=>p.lon);
+  let laMin=Math.min(...la), laMax=Math.max(...la);
+  let loMin=Math.min(...lo), loMax=Math.max(...lo);
+  let dLa=(laMax-laMin)||0.001, dLo=(loMax-loMin)||0.001;
+  laMin-=dLa*0.15; laMax+=dLa*0.15; loMin-=dLo*0.15; loMax+=dLo*0.15;
+  return {laMin,laMax,loMin,loMax};
+}
+function proj(p,b,w,h){
+  const x = (p.lon-b.loMin)/(b.loMax-b.loMin)*w;
+  const y = h - (p.lat-b.laMin)/(b.laMax-b.laMin)*h;   // kuzey yukarı
+  return [x,y];
+}
+function drawMap(){
+  const w=cv.width, h=cv.height;
+  cx.clearRect(0,0,w,h);
+  // ızgara
+  cx.strokeStyle="rgba(36,48,73,.6)"; cx.lineWidth=1;
+  for(let i=1;i<8;i++){ let x=w*i/8; cx.beginPath();cx.moveTo(x,0);cx.lineTo(x,h);cx.stroke(); }
+  for(let i=1;i<4;i++){ let y=h*i/4; cx.beginPath();cx.moveTo(0,y);cx.lineTo(w,y);cx.stroke(); }
+
+  const now=Date.now();
+  sahte = sahte.filter(s=>now-s.t<4000);
+  const all = iz.concat(drone?[drone]:[]).concat(sahte);
+  if(all.length===0){
+    cx.fillStyle="#8c9ac0"; cx.font="14px Segoe UI"; cx.textAlign="center";
+    cx.fillText("Telemetri bekleniyor…", w/2, h/2); return;
+  }
+  const b = fit(all);
+
+  // uçuş izi
+  if(iz.length>1){
+    cx.strokeStyle="#39507e";
+    cx.lineWidth=2; cx.beginPath();
+    iz.forEach((p,i)=>{ const [x,y]=proj(p,b,w,h); i?cx.lineTo(x,y):cx.moveTo(x,y); });
+    cx.stroke();
+  }
+  // sahte GPS konumları (kırmızı X)
+  sahte.forEach(s=>{
+    const [x,y]=proj(s,b,w,h); const a=1-(now-s.t)/4000;
+    cx.strokeStyle=`rgba(255,77,79,${a})`; cx.lineWidth=2;
+    cx.beginPath();cx.moveTo(x-7,y-7);cx.lineTo(x+7,y+7);cx.moveTo(x+7,y-7);cx.lineTo(x-7,y+7);cx.stroke();
+  });
+  // drone
+  if(drone){
+    const [x,y]=proj(drone,b,w,h);
+    cx.fillStyle="rgba(77,163,255,.18)";
+    cx.beginPath();cx.arc(x,y,16,0,7);cx.fill();
+    // yön oku
+    if(drone.hdg!=null){
+      const r=Math.PI/180*(drone.hdg-90);
+      cx.strokeStyle="#4da3ff"; cx.lineWidth=2;
+      cx.beginPath();cx.moveTo(x,y);cx.lineTo(x+16*Math.cos(r),y+16*Math.sin(r));cx.stroke();
+    }
+    cx.fillStyle="#4da3ff";
+    cx.beginPath();cx.arc(x,y,6,0,7);cx.fill();
+    cx.strokeStyle="#fff";cx.lineWidth=1.5;cx.stroke();
+  }
+}
+setInterval(drawMap, 120);
+
+/* ---------- Telemetri ---------- */
 function setTel(t){
-  if(t.lat!=null) $("lat").textContent = t.lat;
-  if(t.lon!=null) $("lon").textContent = t.lon;
-  if(t.alt!=null) $("alt").textContent = t.alt + " m";
+  if(t.lat!=null){ $("lat").textContent=t.lat; $("lon").textContent=t.lon;
+    drone={lat:t.lat, lon:t.lon, hdg:(t.hdg==null?(drone?drone.hdg:null):t.hdg)};
+    const son=iz[iz.length-1];
+    if(!son || Math.abs(son.lat-t.lat)>1e-6 || Math.abs(son.lon-t.lon)>1e-6){
+      iz.push({lat:t.lat, lon:t.lon}); if(iz.length>400) iz.shift();
+    }
+  }
+  if(t.alt!=null) $("alt").innerHTML = t.alt + " <small>m</small>";
+  if(t.mode!=null) $("mode").textContent = t.mode;
+  if(t.armed!=null){
+    const b=$("armed");
+    b.textContent = t.armed ? "ARMED (uçuyor)" : "DISARMED";
+    b.className = "badge " + (t.armed ? "armed":"disarmed");
+  }
 }
+
+/* ---------- Olaylar ---------- */
+let bos=true;
 function olayEkle(e){
-  if(bos){ $("tbody").innerHTML=""; bos=false; }
-  const tr = document.createElement("tr");
-  tr.className="flash";
-  tr.innerHTML = `<td>${e.zaman}</td><td>${e.tur}</td>
-    <td><span class="sev ${e.siddet}">${e.siddet}</span></td>
-    <td>${e.aciklama}</td><td>${e.kaynak}</td>
-    <td class="mitre">${e.mitre}</td>`;
-  $("tbody").prepend(tr);
-  while($("tbody").children.length>60) $("tbody").lastChild.remove();
-  if(e.ai){ $("ai").textContent = `[${e.zaman}] ${e.tur}\n\n${e.ai}`; }
-  if(e.tur==="GPS SPOOF"){ $("drone").classList.add("spoof");
-    setTimeout(()=>$("drone").classList.remove("spoof"),1500); }
+  if(bos){ $("events").innerHTML=""; bos=false; }
+  const d=document.createElement("div");
+  d.className="ev "+e.siddet+" flash";
+  d.innerHTML = `<div class="top"><span class="tur">${e.tur}</span>
+    <span class="zaman">${e.zaman}</span></div>
+    <div class="ac">${e.aciklama} · <b>${e.kaynak}</b></div>
+    <div class="mitre">${e.mitre}</div>`;
+  $("events").prepend(d);
+  while($("events").children.length>50) $("events").lastChild.remove();
+  if(e.ai) $("ai").textContent = `[${e.zaman}] ${e.tur}\n\n${e.ai}`;
 }
+
+/* ---------- Bağlantı ---------- */
 function connect(){
   const ws = new WebSocket(`ws://${location.host}/ws`);
-  ws.onopen = ()=>{ $("conn").textContent="bağlı"; $("live").style.background="var(--ok)"; };
-  ws.onclose = ()=>{ $("conn").textContent="bağlantı koptu, yeniden…";
-    $("live").style.background="var(--kritik)"; setTimeout(connect,1500); };
+  ws.onopen = ()=>{ $("conn").textContent="bağlı"; $("live").classList.add("on"); };
+  ws.onclose = ()=>{ $("conn").textContent="bağlantı koptu, yeniden deneniyor…";
+    $("live").classList.remove("on"); setTimeout(connect,1500); };
   ws.onmessage = ev=>{
     const m = JSON.parse(ev.data);
     if(m.tip==="telemetri"||m.tip==="durum") setTel(m.veri);
+    else if(m.tip==="sahte_konum") sahte.push({lat:m.veri.lat, lon:m.veri.lon, t:Date.now()});
     else if(m.tip==="olay") olayEkle(m.veri);
   };
 }
+
+/* ---------- Savunma düğmesi ---------- */
 let defOn=false;
 function setDefUI(on){
-  defOn=on; const b=$("def");
-  b.textContent = on ? "AÇIK" : "KAPALI";
-  b.classList.toggle("on", on);
+  defOn=on; $("def").checked=on;
+  $("defstate").textContent = on ? "AÇIK" : "KAPALI";
+  $("defstate").style.color = on ? "var(--ok)" : "var(--muted)";
 }
 async function toggleDef(){
-  const yeni=!defOn;
-  try{ const r=await fetch("/defense?on="+yeni,{method:"POST"});
-    const d=await r.json(); setDefUI(d.defense); }catch(e){}
+  try{ const r=await fetch("/defense?on="+$("def").checked,{method:"POST"});
+    setDefUI((await r.json()).defense); }catch(e){}
 }
 async function pollStats(){
   try{ const r=await fetch("/events"); const d=await r.json();
-    $("pkt").firstChild.textContent=d.stats.paket;
-    $("alr").firstChild.textContent=d.stats.alarm;
+    $("pkt").textContent=d.stats.paket;
+    $("alr").textContent=d.stats.alarm;
+    $("red").textContent=d.stats.reddedilen;
     if(typeof d.defense==="boolean" && d.defense!==defOn) setDefUI(d.defense);
   }catch(e){}
   setTimeout(pollStats,1000);

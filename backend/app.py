@@ -18,7 +18,10 @@ Saldırı: python attacks/inject_land.py --target 127.0.0.1:14561 --cmd LAND
 """
 import argparse
 import asyncio
+import hashlib
+import hmac
 import math
+from contextlib import asynccontextmanager
 import os
 import socket
 import threading
@@ -42,6 +45,14 @@ CRITICAL = {
 }
 RECON_MSGS = {"PARAM_REQUEST_LIST", "MISSION_REQUEST_LIST", "REQUEST_DATA_STREAM"}
 
+# Operatör (tools/gcs_signed.py) ile köprünün paylaştığı gizli anahtar.
+# İkisinde de aynı olmalıdır. Demo amaçlı sabit; gerçek sistemde güvenli
+# bir yerde saklanır ve her araca ayrı anahtar verilir.
+SIGNING_KEY = bytes([0x01]) * 32
+
+# ArduCopter uçuş modu numaraları (HEARTBEAT.custom_mode)
+MODLAR = {3: "AUTO", 6: "RTL", 9: "LAND"}
+
 
 def mesafe_m(a, b, c, d):
     dlat = (c - a) * 111320.0
@@ -60,11 +71,46 @@ class RawSender:
             self.sock.sendto(data, self.addr)
 
 
+class ImzaDogrulayici:
+    """MAVLink 2 imzasını gerçekten doğrular.
+
+    Sadece "imzalı" işaretine bakmak yetmez: saldırgan rastgele bir anahtarla
+    imzalayıp işareti koyabilir. Burada imza, bizim anahtarımızla yeniden
+    hesaplanıp karşılaştırılır (SHA-256(anahtar + mesaj) ilk 6 bayt).
+    Ayrıca her kaynak için zaman damgası artmak zorundadır; böylece kaydedilip
+    yeniden gönderilen eski imzalı mesajlar (replay) da reddedilir.
+
+    Dönüş: "yok" | "gecerli" | "gecersiz" | "tekrar"
+    """
+
+    def __init__(self, key):
+        self.key = key
+        self.son_zaman = {}
+
+    def kontrol(self, msg):
+        if not komut_imzali(msg):
+            return "yok"
+        buf = bytes(msg.get_msgbuf())
+        if len(buf) < 13 + 10:
+            return "gecersiz"
+        beklenen = hashlib.sha256(self.key + buf[:-6]).digest()[:6]
+        if not hmac.compare_digest(buf[-6:], beklenen):
+            return "gecersiz"
+        link_id = buf[-13]
+        zaman = int.from_bytes(buf[-12:-6], "little")
+        anahtar = (link_id, msg.get_srcSystem(), msg.get_srcComponent())
+        if anahtar in self.son_zaman and zaman <= self.son_zaman[anahtar]:
+            return "tekrar"
+        self.son_zaman[anahtar] = zaman
+        return "gecerli"
+
+
 class Detector:
     def __init__(self, jump_m=100.0, flood_per_s=200):
         self.jump_m = jump_m
         self.flood_per_s = flood_per_s
-        self.last_pos = None
+        self.guvenilir = None        # son güvenilir konum (lat, lon)
+        self.guvenilir_zaman = 0.0
         self.msg_times = deque()
         self.flood_active = False
         self.last_spoof = 0.0
@@ -88,45 +134,73 @@ class Detector:
             self.flood_active = False
         return None
 
-    def on_command(self, msg):
+    def on_command(self, msg, imza="yok"):
         out = []
         src = msg.get_srcSystem()
         f = self._flood_check(src)
         if f:
             out.append(f)
         t = msg.get_type()
+        kaynak = f"sysid={src}"
         if t == "COMMAND_LONG":
             krit = CRITICAL.get(msg.command)
-            if src != LEGIT_GCS_SYSID:
+            ek = f" ({krit})" if krit else ""
+            if imza == "gecersiz":
+                out.append(self._event("SAHTE IMZA", "KRITIK",
+                          f"yanlis anahtarla imzalanmis komut{ek}", kaynak,
+                          "T0855 Unauthorized Command Message"))
+            elif imza == "tekrar":
+                out.append(self._event("TEKRAR SALDIRISI", "KRITIK",
+                          f"eski imzali komut yeniden gonderildi{ek}", kaynak,
+                          "T0855 Unauthorized Command Message"))
+            elif imza == "yok" and src == LEGIT_GCS_SYSID:
+                out.append(self._event("KIMLIK TAKLIDI", "KRITIK",
+                          f"operator kimligiyle imzasiz komut{ek}", kaynak,
+                          "T0849 Masquerading"))
+            elif imza == "yok":
                 out.append(self._event("KOMUT ENJEKSIYONU", "KRITIK",
-                          f"yetkisiz kaynaktan komut{' (' + krit + ')' if krit else ''}",
-                          f"sysid={src}", "T0855 Unauthorized Command Message"))
+                          f"yetkisiz kaynaktan komut{ek}", kaynak,
+                          "T0855 Unauthorized Command Message"))
             elif krit:
-                out.append(self._event("KRITIK KOMUT", "ORTA", f"{krit} komutu",
-                          f"sysid={src}", "T0855"))
-        elif t in RECON_MSGS and src != LEGIT_GCS_SYSID:
-            out.append(self._event("KESIF", "ORTA", f"{t} istegi",
-                      f"sysid={src}", "T0888 Remote System Information Discovery"))
+                out.append(self._event("KRITIK KOMUT", "BILGI",
+                          f"dogru imzali {krit} komutu", kaynak, "T0855"))
+        elif t in RECON_MSGS and imza != "gecerli":
+            out.append(self._event("KESIF", "ORTA", f"{t} istegi", kaynak,
+                      "T0888 Remote System Information Discovery"))
         return out
 
     def on_telemetry(self, msg):
+        """(olaylar, supheli_mi) döndürür.
+
+        Konum, son *güvenilir* konumla karşılaştırılır. Böylece sahte konumlar
+        gerçek izi bozmaz: gerçek paketler güvenilir konumu güncel tutar, uzağa
+        sıçrayan sahte paketler şüpheli işaretlenir. 3 sn boyunca hiç güvenilir
+        paket gelmezse (ör. simülatör yeniden başladı) referans sıfırlanır.
+        """
         out = []
         f = self._flood_check(msg.get_srcSystem())
         if f:
             out.append(f)
+        supheli = False
         if msg.get_type() == "GLOBAL_POSITION_INT":
             lat, lon = msg.lat / 1e7, msg.lon / 1e7
-            if self.last_pos is not None:
-                d = mesafe_m(self.last_pos[0], self.last_pos[1], lat, lon)
-                now = time.time()
-                if d > self.jump_m and now - self.last_spoof > 1.5:
+            now = time.time()
+            if self.guvenilir is None or now - self.guvenilir_zaman > 3.0:
+                d = 0.0
+            else:
+                d = mesafe_m(self.guvenilir[0], self.guvenilir[1], lat, lon)
+            if d > self.jump_m:
+                supheli = True
+                if now - self.last_spoof > 1.5:
                     self.last_spoof = now
                     out.append(self._event("GPS SPOOF", "YUKSEK",
-                              f"konumda ani {int(d)} m sicrama",
+                              f"konum gercek izden {int(d)} m uzaga sicradi",
                               f"sysid={msg.get_srcSystem()}",
                               "T0830 Adversary-in-the-Middle / spoofing"))
-            self.last_pos = (lat, lon)
-        return out
+            else:
+                self.guvenilir = (lat, lon)
+                self.guvenilir_zaman = now
+        return out, supheli
 
 
 # ----------------------------- Yapay zeka raporu ----------------------------
@@ -138,9 +212,15 @@ MUDAHALE = {
     "FLOOD/DoS": "Kaynak sysid'e hiz sinirlama uygula; beyaz liste disini dusur; "
                  "kanal kapasitesini izle.",
     "KESIF": "Yetkisiz bilgi isteklerini reddet; kaynagi logla ve alarma bagla.",
-    "KRITIK KOMUT": "Kritik komutlari ikinci bir dogrulamaya tabi tut.",
+    "KRITIK KOMUT": "Komut dogru imzali, yetkili operatorden geldi. Kayit altina al.",
     "KOMUT REDDEDILDI": "Saldiri MAVLink imzalama ile engellendi; drone etkilenmedi. "
                         "Kaynagi logla ve engel listesine ekle.",
+    "SAHTE IMZA": "Imza dogrulamasini acik tut; kaynagi engelle. Anahtarin "
+                  "sizip sizmadigini kontrol et.",
+    "TEKRAR SALDIRISI": "Zaman damgasi kontrolunu acik tut; hattin dinlendigini "
+                        "varsay, anahtari yenile.",
+    "KIMLIK TAKLIDI": "Kimlik numarasina (sysid) guvenme; yalnizca dogru imzali "
+                      "komutlari kabul et (savunmayi ac).",
 }
 
 
@@ -192,7 +272,8 @@ def _llm_rapor(olay, key):
 
 # ----------------------------- Paylaşılan durum -----------------------------
 EVENT_LOG = deque(maxlen=200)
-LATEST_TEL = {"lat": None, "lon": None, "alt": None, "mode": None, "armed": None}
+LATEST_TEL = {"lat": None, "lon": None, "alt": None, "hdg": None,
+              "mode": None, "armed": None}
 RAW_Q = Queue()          # köprü thread'inden -> async yayına
 STATS = {"paket": 0, "alarm": 0, "reddedilen": 0}
 STATE = {"defense": False}   # savunma (MAVLink imzalama) açık/kapalı
@@ -214,10 +295,18 @@ def bridge_thread(args):
     to_panel = RawSender(ph, pp)
     to_drone = RawSender(dh, dp)
     det = Detector(jump_m=args.jump, flood_per_s=args.flood)
+    imza_dog = ImzaDogrulayici(SIGNING_KEY)
+    son_red = {}   # kaynak -> son "reddedildi" olayı zamanı (olay selini önler)
     print(f"[backend] kopru calisiyor: tele {args.tele_in}, cmd {args.cmd_in}")
 
     def push(mesaj):
         RAW_Q.put(mesaj)
+
+    red_nedeni = {
+        "yok": "imzasiz komut dusuruldu (drone korundu)",
+        "gecersiz": "yanlis anahtarla imzali komut dusuruldu (drone korundu)",
+        "tekrar": "tekrar gonderilen eski komut dusuruldu (drone korundu)",
+    }
 
     while True:
         got = False
@@ -226,12 +315,23 @@ def bridge_thread(args):
             got = True
             STATS["paket"] += 1
             to_panel.send(m.get_msgbuf())
-            if m.get_type() == "GLOBAL_POSITION_INT":
-                LATEST_TEL["lat"] = round(m.lat / 1e7, 6)
-                LATEST_TEL["lon"] = round(m.lon / 1e7, 6)
-                LATEST_TEL["alt"] = round(m.relative_alt / 1000.0, 1)
-                push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
-            for e in det.on_telemetry(m):
+            olaylar, supheli = det.on_telemetry(m)
+            t = m.get_type()
+            if t == "GLOBAL_POSITION_INT":
+                lat, lon = round(m.lat / 1e7, 6), round(m.lon / 1e7, 6)
+                if supheli:
+                    push({"tip": "sahte_konum", "veri": {"lat": lat, "lon": lon}})
+                else:
+                    LATEST_TEL["lat"], LATEST_TEL["lon"] = lat, lon
+                    LATEST_TEL["alt"] = round(m.relative_alt / 1000.0, 1)
+                    LATEST_TEL["hdg"] = None if m.hdg == 65535 else m.hdg / 100.0
+                    push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
+            elif (t == "HEARTBEAT" and m.get_srcSystem() == 1
+                  and m.type == mavlink2.MAV_TYPE_QUADROTOR):
+                LATEST_TEL["mode"] = MODLAR.get(m.custom_mode, str(m.custom_mode))
+                LATEST_TEL["armed"] = bool(
+                    m.base_mode & mavlink2.MAV_MODE_FLAG_SAFETY_ARMED)
+            for e in olaylar:
                 STATS["alarm"] += 1
                 e["ai"] = ai_rapor(e)
                 EVENT_LOG.appendleft(e)
@@ -240,20 +340,24 @@ def bridge_thread(args):
         if m is not None:
             got = True
             STATS["paket"] += 1
-            # SAVUNMA: açıkken imzasız komutlar drona iletilmeden reddedilir
+            imza = imza_dog.kontrol(m)
+            # SAVUNMA: açıkken yalnızca DOĞRU imzalı komutlar drona iletilir
             if (STATE["defense"] and m.get_type() == "COMMAND_LONG"
-                    and not komut_imzali(m)):
+                    and imza != "gecerli"):
                 STATS["reddedilen"] += 1
-                e = det._event("KOMUT REDDEDILDI", "ENGELLENDI",
-                               "imzasiz komut dusuruldu (drone korundu)",
-                               f"sysid={m.get_srcSystem()}",
-                               "Savunma: MAVLink 2 mesaj imzalama")
-                e["ai"] = ai_rapor(e)
-                EVENT_LOG.appendleft(e)
-                push({"tip": "olay", "veri": e})
+                src = m.get_srcSystem()
+                now = time.time()
+                if now - son_red.get(src, 0.0) >= 1.0:
+                    son_red[src] = now
+                    e = det._event("KOMUT REDDEDILDI", "ENGELLENDI",
+                                   red_nedeni[imza], f"sysid={src}",
+                                   "Savunma: MAVLink 2 mesaj imzalama")
+                    e["ai"] = ai_rapor(e)
+                    EVENT_LOG.appendleft(e)
+                    push({"tip": "olay", "veri": e})
                 continue  # drona GÖNDERME
             to_drone.send(m.get_msgbuf())
-            for e in det.on_command(m):
+            for e in det.on_command(m, imza):
                 STATS["alarm"] += 1
                 e["ai"] = ai_rapor(e)
                 EVENT_LOG.appendleft(e)
@@ -263,7 +367,13 @@ def bridge_thread(args):
 
 
 # ----------------------------- Web / API ------------------------------------
-app = FastAPI(title="İHA SOC")
+@asynccontextmanager
+async def lifespan(app):
+    asyncio.create_task(fanout())
+    yield
+
+
+app = FastAPI(title="İHA SOC", lifespan=lifespan)
 PANEL = Path(__file__).resolve().parent.parent / "panel" / "index.html"
 subscribers = set()
 
@@ -315,11 +425,6 @@ async def fanout():
         except Empty:
             pass
         await asyncio.sleep(0.03)
-
-
-@app.on_event("startup")
-async def startup():
-    asyncio.create_task(fanout())
 
 
 def main():

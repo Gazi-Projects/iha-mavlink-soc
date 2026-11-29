@@ -66,6 +66,9 @@ MODE_MAP = {
     mavlink2.MAV_CMD_NAV_RETURN_TO_LAUNCH: "RTL",
 }
 
+# ArduCopter uçuş modu numaraları; HEARTBEAT içinde gönderilir
+CUSTOM_MODE = {"AUTO": 3, "RTL": 6, "LAND": 9}
+
 
 def main():
     ap = argparse.ArgumentParser()
@@ -109,7 +112,7 @@ def main():
                 mavlink2.MAV_AUTOPILOT_ARDUPILOTMEGA,
                 mavlink2.MAV_MODE_FLAG_CUSTOM_MODE_ENABLED
                 | (mavlink2.MAV_MODE_FLAG_SAFETY_ARMED if st.armed else 0),
-                0,
+                CUSTOM_MODE.get(st.mode, 0),
                 mavlink2.MAV_STATE_ACTIVE if st.armed else mavlink2.MAV_STATE_STANDBY,
             )
             hb_last = now

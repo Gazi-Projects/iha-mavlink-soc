@@ -36,9 +36,9 @@ gerekmeden çalışır.
 
 | | |
 |---|---|
-| ⚔️ **Ofansif** | 4 farklı saldırı: komut enjeksiyonu (kaçırma), GPS spoof, keşif, flood/DoS |
-| 🛡️ **Defansif** | Kural tabanlı canlı tespit + MAVLink 2 imzalama (HMAC-SHA256) ile önleme |
-| 📊 **SOC paneli** | Tarayıcıda canlı telemetri, olay akışı, şiddet seviyeleri ve MITRE etiketleri (WebSocket) |
+| ⚔️ **Ofansif** | 5 farklı saldırı: komut enjeksiyonu, sahte imza / kimlik taklidi, GPS spoof, keşif, flood/DoS |
+| 🛡️ **Defansif** | Kural tabanlı canlı tespit + MAVLink 2 imza **doğrulaması** (HMAC-SHA256) ve tekrar (replay) koruması |
+| 📊 **SOC paneli** | Tarayıcıda canlı **uçuş ekranı** (drone izi + sahte GPS), telemetri, olay akışı ve MITRE etiketleri (WebSocket) |
 | 🤖 **Yapay zeka** | Her olay için Türkçe müdahale raporu; anahtar yoksa şablon moduna düşer |
 | 🗺️ **Çerçeve eşlemesi** | Her saldırı/savunma MITRE ATT&CK for ICS, ders konuları ve BG Rehberi tedbirleriyle eşlenir |
 
@@ -69,7 +69,8 @@ Ortadaki köprü hem telemetriyi hem komutları görür:
 
 ```
 sim/       drone_sim.py     – gerçek MAVLink konuşan hafif drone simülatörü
-attacks/   inject_land.py   – komut enjeksiyonu (T0855)
+attacks/   inject_land.py   – imzasız komut enjeksiyonu (T0855)
+           fake_sign.py     – sahte imza / kimlik taklidi (T0855 / T0849)
            spoof_gps.py     – GPS/konum sahteciliği (T0830)
            recon.py         – keşif / bilgi toplama (T0888)
            flood.py         – flood / DoS (T0814)
@@ -124,7 +125,8 @@ Tarayıcıda **http://localhost:8000** adresini açın. Panelin sağ üstündeki
 
 | Saldırı | Betik | MITRE ATT&CK (ICS) | Hedef ilke | Savunma |
 |---|---|---|---|---|
-| 💉 Komut enjeksiyonu | `inject_land.py` | T0855 Unauthorized Command Message | Bütünlük | MAVLink 2 imzalama |
+| 💉 Komut enjeksiyonu | `inject_land.py` | T0855 Unauthorized Command Message | Bütünlük | MAVLink 2 imza doğrulaması |
+| 🎭 Sahte imza / kimlik taklidi | `fake_sign.py` | T0855 / T0849 Masquerading | Bütünlük | İmzanın anahtarla doğrulanması |
 | 📡 GPS spoof | `spoof_gps.py` | T0830 Adversary-in-the-Middle | Bütünlük | Girdi/sensör doğrulama |
 | 🔍 Keşif | `recon.py` | T0888 Remote System Information Discovery | Gizlilik | En az yetki |
 | 🌊 Flood / DoS | `flood.py` | T0814 Denial of Service | Erişilebilirlik | Hız sınırlama / anomali |
@@ -134,11 +136,22 @@ Tam eşleme (ders konuları ve BG Rehberi tedbir alanları ile birlikte):
 
 ## 🔐 Savunma: MAVLink 2 mesaj imzalama
 
-Savunma açıkken köprü, imzasız `COMMAND_LONG` mesajlarını drona iletmeden
-reddeder (**KOMUT REDDEDİLDİ**). Meşru operatör komutunu paylaşılan anahtarla
-(HMAC-SHA256) imzaladığı için kabul edilir.
+Savunma açıkken köprü, bir komutu drona iletmeden önce imzasını **paylaşılan
+anahtarla yeniden hesaplayıp doğrular**. Sadece "imzalı" bayrağına bakmak
+yetmez — saldırgan rastgele bir anahtarla imzalayıp bayrağı koyabilir; köprü
+imzayı doğruladığı için bu da reddedilir. Komut yalnızca şu durumda geçer:
+imza doğru anahtarla atılmış **ve** zaman damgası bir öncekinden büyük (tekrar
+saldırısına karşı).
 
-Böylece savunma her komutu değil, **yalnızca sahte/imzasız olanı** engeller.
+| Komut | Sonuç |
+|---|---|
+| İmzasız | ❌ reddedilir (KOMUT REDDEDİLDİ) |
+| Rastgele anahtarla imzalı | ❌ reddedilir (sahte imza) |
+| Operatör kimliğiyle (sysid 254) ama yanlış imzalı | ❌ reddedilir — kimlik numarasına güvenilmez |
+| Eski imzalı komut tekrar gönderilmiş | ❌ reddedilir (tekrar/replay) |
+| Doğru anahtarla imzalı, taze | ✅ geçer |
+
+Böylece savunma her komutu değil, **yalnızca gerçekten doğrulanamayanı** engeller.
 Bu, komut enjeksiyonunun (T0855) kök çözümüdür.
 
 ## 🤖 Yapay zeka olay raporu
