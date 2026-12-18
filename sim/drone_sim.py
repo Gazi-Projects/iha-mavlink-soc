@@ -70,8 +70,14 @@ class DroneState:
 
         self.armed = False
         self.mode = "AUTO"
-        self.lat = self.home_lat
-        self.lon = self.home_lon
+        # Kalkışı doğrudan devriye çemberinin başlangıç noktasında yap (ev
+        # noktasında değil): böylece tırmanma bitip devriyeye geçerken konum
+        # bir anda radius_m kadar "ışınlanmaz" — backend'in GPS-sıçrama
+        # dedektörünü yanlışlıkla tetiklememiş olur.
+        self.lat = self.home_lat + (self.radius_m * math.cos(0.0)) / M_PER_DEG_LAT
+        self.lon = self.home_lon + (self.radius_m * math.sin(0.0)) / (
+            M_PER_DEG_LAT * math.cos(math.radians(self.home_lat))
+        )
         self.alt = 0.0
         self.target_alt = 50.0
         self.heading = 0.0

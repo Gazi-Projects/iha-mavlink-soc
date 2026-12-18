@@ -36,6 +36,7 @@ from queue import Queue, Empty
 import uvicorn
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pymavlink import mavutil
 from pymavlink.dialects.v20 import common as mavlink2
 
@@ -534,8 +535,10 @@ async def lifespan(app):
 
 
 app = FastAPI(title="İHA SOC", lifespan=lifespan)
-PANEL = Path(__file__).resolve().parent.parent / "panel" / "index.html"
+PANEL_DIR = Path(__file__).resolve().parent.parent / "panel"
+PANEL = PANEL_DIR / "index.html"
 subscribers = set()
+app.mount("/assets", StaticFiles(directory=str(PANEL_DIR / "assets")), name="assets")
 
 
 @app.get("/")
