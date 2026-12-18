@@ -1,0 +1,36 @@
+# İHA SOC — MAVLink 2 Suricata kuralları
+#
+# Suricata MAVLink'i anlamaz; burada ham bayt kalıplarıyla (içerik eşleşmesi)
+# MAVLink 2 mesajlarını tanıyoruz. Header düzeni:
+#   [0]=0xFD magic  [1]=payload uzunluğu  [2]=incompat_flags  [3]=compat_flags
+#   [4]=sequence    [5]=sysid             [6]=compid          [7..9]=msgid (24-bit LE)
+#
+# Komut kanalı (varsayılan 14561) ve telemetri kanalı (varsayılan 14560)
+# backend/app.py ile aynı olmalıdır. Portlar farklıysa bu dosyadaki
+# "14561"/"14560" değerlerini güncelleyin.
+#
+# ÖNEMLİ: Devreye almadan önce sözdizimini doğrulayın:
+#   suricata -T -c suricata.yaml -S mavlink.rules
+# özellikle sid:1000002 (byte_test ile imza bitini kontrol eder) Suricata
+# sürümüne göre küçük farklılık gösterebilir.
+
+# COMMAND_LONG (msgid=76=0x4C) komut kanalında görüldü — bilgi amaçlı.
+alert udp any any -> any 14561 (msg:"IHA-SOC MAVLink COMMAND_LONG gorundu (komut kanali)"; content:"|FD|"; offset:0; depth:1; content:"|4C 00 00|"; offset:7; depth:3; classtype:policy-violation; sid:1000001; rev:1;)
+
+# Aynı mesaj ama incompat_flags (offset 2) içindeki imza biti (0x01) KAPALI
+# -> imzasız komut, olası komut enjeksiyonu / kimlik taklidi.
+alert udp any any -> any 14561 (msg:"IHA-SOC MAVLink COMMAND_LONG IMZASIZ (olasi komut enjeksiyonu)"; content:"|FD|"; offset:0; depth:1; content:"|4C 00 00|"; offset:7; depth:3; byte_test:1,!&,1,2; classtype:attempted-admin; priority:1; sid:1000002; rev:1;)
+
+# Keşif: PARAM_REQUEST_LIST (21=0x15), MISSION_REQUEST_LIST (43=0x2B),
+# REQUEST_DATA_STREAM (66=0x42).
+alert udp any any -> any 14561 (msg:"IHA-SOC MAVLink kesif (PARAM_REQUEST_LIST)"; content:"|FD|"; offset:0; depth:1; content:"|15 00 00|"; offset:7; depth:3; classtype:attempted-recon; sid:1000003; rev:1;)
+alert udp any any -> any 14561 (msg:"IHA-SOC MAVLink kesif (MISSION_REQUEST_LIST)"; content:"|FD|"; offset:0; depth:1; content:"|2B 00 00|"; offset:7; depth:3; classtype:attempted-recon; sid:1000004; rev:1;)
+alert udp any any -> any 14561 (msg:"IHA-SOC MAVLink kesif (REQUEST_DATA_STREAM)"; content:"|FD|"; offset:0; depth:1; content:"|42 00 00|"; offset:7; depth:3; classtype:attempted-recon; sid:1000005; rev:1;)
+
+# Flood/DoS: telemetri kanalında saniyede 200'den fazla MAVLink paketi
+# (aynı kaynaktan) -> şüpheli yüksek hız.
+alert udp any any -> any 14560 (msg:"IHA-SOC MAVLink flood/DoS suphesi (yuksek paket orani)"; content:"|FD|"; offset:0; depth:1; threshold:type threshold, track by_src, count 200, seconds 1; classtype:denial-of-service; priority:1; sid:1000006; rev:1;)
+
+# Aynı imzasız/kimlik-taklidi deseni, komut kanalına ek olarak doğrudan
+# drone tarafına (telemetri kanalı) sızdırılırsa yine de yakalansın.
+alert udp any any -> any 14560 (msg:"IHA-SOC MAVLink COMMAND_LONG telemetri kanalinda (anormal)"; content:"|FD|"; offset:0; depth:1; content:"|4C 00 00|"; offset:7; depth:3; classtype:policy-violation; sid:1000007; rev:1;)
