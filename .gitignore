@@ -1,3 +1,5 @@
 .venv/
 __pycache__/
 *.pyc
+suricata/log/*
+!suricata/log/.gitkeep
