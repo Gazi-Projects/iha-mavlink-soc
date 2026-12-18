@@ -38,6 +38,10 @@ gerekmeden çalışır.
 > Eğitim ve savunma (defansif) güvenlik amaçlıdır. Saldırı betikleri yalnızca
 > `127.0.0.1` üzerindeki yerel simülatöre yöneliktir.
 
+> [!NOTE]
+> **Ayşe için:** sunum günü kurulumun [docs/AYSE-KURULUM.md](docs/AYSE-KURULUM.md)'de —
+> depoyu çekince ilk bakacağın yer orası.
+
 ## ✨ Öne çıkanlar
 
 | | |
@@ -224,6 +228,7 @@ Sunum sonrası eklenen kuralları kaldırmak için: `POST /unblock-all`
 | [WINDOWS-KURULUM.md](docs/WINDOWS-KURULUM.md) | Windows kurulum rehberi |
 | [WIRESHARK.md](docs/WIRESHARK.md) | MAVLink paketlerini Wireshark'ta canlı izleme |
 | [SURICATA.md](docs/SURICATA.md) | Bağımsız IDS (Suricata) entegrasyonu |
+| [AYSE-KURULUM.md](docs/AYSE-KURULUM.md) | Ayşe'nin makinesi için adım adım kurulum notu |
 | [IKI-BILGISAYAR.md](docs/IKI-BILGISAYAR.md) | İki bilgisayarlı LAN üzerinden canlı saldırı demosu |
 
 ## 👥 Geliştiriciler
