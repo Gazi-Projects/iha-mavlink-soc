@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
-"""Basit İHA MAVLink simülatörü. Telemetri yayar, komutlara tepki verir."""
+"""İHA MAVLink simülatörü.
+
+Kalkış yapar, ev noktası etrafında dairesel devriye (AUTO) uçar; RTL
+komutuyla gerçekten eve döner (sadece tırmanıp/alçalmaz, ev noktasına
+seyahat eder), LAND ile bulunduğu yerde iner. Başlık (heading) yumuşak
+döner, konuma küçük bir GPS gürültüsü eklenir — panoldaki uçuş ekranında
+gerçekçi, kapalı bir devriye izi görünür (sonsuza kaçan düz bir çizgi yerine).
+"""
 import argparse
 import math
+import random
 import socket
 import time
 
@@ -10,6 +18,8 @@ from pymavlink.dialects.v20 import common as mavlink2
 
 SYSID = 1
 COMPID = mavlink2.MAV_COMP_ID_AUTOPILOT1
+
+M_PER_DEG_LAT = 111320.0
 
 
 class UDPSender:
@@ -25,40 +35,121 @@ class UDPSender:
         self.sock.sendto(data, self.addr)
 
 
+def acı_fark(hedef, mevcut):
+    """İki açı (derece) arasındaki en kısa farkı [-180, 180] aralığında döndürür."""
+    d = (hedef - mevcut + 180.0) % 360.0 - 180.0
+    return d
+
+
+def yatay_mesafe_m(lat1, lon1, lat2, lon2):
+    dlat = (lat2 - lat1) * M_PER_DEG_LAT
+    dlon = (lon2 - lon1) * M_PER_DEG_LAT * math.cos(math.radians(lat1))
+    return math.hypot(dlat, dlon)
+
+
+def yon_derece(lat1, lon1, lat2, lon2):
+    dlat = (lat2 - lat1) * M_PER_DEG_LAT
+    dlon = (lon2 - lon1) * M_PER_DEG_LAT * math.cos(math.radians(lat1))
+    return math.degrees(math.atan2(dlon, dlat)) % 360.0
+
+
 class DroneState:
-    def __init__(self):
+    """Basit ama gerçekçi uçuş modeli: kalkış -> dairesel devriye -> RTL/LAND."""
+
+    MAX_DONUS_HIZI = 45.0     # derece/sn — başlık ne kadar hızlı dönebilir
+    DEVRIYE_HIZI = 12.0       # m/s
+    RTL_HIZ = 10.0            # m/s
+    INIS_HIZI = 3.5           # m/s (dikey)
+    TIRMANMA_HIZI = 5.0       # m/s (dikey)
+
+    def __init__(self, radius_m=120.0):
+        self.home_lat = 39.925018
+        self.home_lon = 32.836956
+        self.radius_m = radius_m
+        self.angle = 0.0          # devriye açısı (derece), 0..360 döngü
+
         self.armed = False
         self.mode = "AUTO"
-        self.lat = 39.925018
-        self.lon = 32.836956
+        self.lat = self.home_lat
+        self.lon = self.home_lon
         self.alt = 0.0
         self.target_alt = 50.0
-        self.heading = 90.0
+        self.heading = 0.0
         self.ground_speed = 0.0
         self.battery = 100.0
         self.t0 = time.time()
         self.boot_ms = 0
 
+    # -- yardımcılar ---------------------------------------------------
+    def _hedefe_dogru_don(self, hedef_heading, dt):
+        fark = acı_fark(hedef_heading, self.heading)
+        adim = max(-self.MAX_DONUS_HIZI * dt, min(self.MAX_DONUS_HIZI * dt, fark))
+        self.heading = (self.heading + adim) % 360.0
+
+    def _ilerle(self, mesafe_m):
+        self.lat += (mesafe_m * math.cos(math.radians(self.heading))) / M_PER_DEG_LAT
+        self.lon += (mesafe_m * math.sin(math.radians(self.heading))) / (
+            M_PER_DEG_LAT * math.cos(math.radians(self.lat))
+        )
+
+    # -- ana döngü -------------------------------------------------------
     def step(self, dt):
         self.boot_ms = int((time.time() - self.t0) * 1000)
         if not self.armed:
             self.ground_speed = 0.0
             return
+
         if self.mode == "AUTO":
-            if self.alt < self.target_alt:
-                self.alt = min(self.target_alt, self.alt + 5.0 * dt)
-            self.ground_speed = 12.0
-        elif self.mode in ("LAND", "RTL"):
-            self.alt = max(0.0, self.alt - 4.0 * dt)
-            self.ground_speed = 6.0 if self.alt > 1 else 0.0
+            if self.alt < self.target_alt - 0.1:
+                # Önce tırman, devriyeye hedef irtifada başla.
+                self.alt = min(self.target_alt, self.alt + self.TIRMANMA_HIZI * dt)
+                self.ground_speed = 0.0
+            else:
+                # Ev noktası etrafında sabit yarıçapta dairesel devriye.
+                acisal_hiz = math.degrees(self.DEVRIYE_HIZI / max(self.radius_m, 1.0))
+                self.angle = (self.angle + acisal_hiz * dt) % 360.0
+                hedef_lat = self.home_lat + (
+                    self.radius_m * math.cos(math.radians(self.angle))
+                ) / M_PER_DEG_LAT
+                hedef_lon = self.home_lon + (
+                    self.radius_m * math.sin(math.radians(self.angle))
+                ) / (M_PER_DEG_LAT * math.cos(math.radians(self.home_lat)))
+                hedef_heading = yon_derece(self.lat, self.lon, hedef_lat, hedef_lon)
+                self._hedefe_dogru_don(hedef_heading, dt)
+                self.ground_speed = self.DEVRIYE_HIZI
+                self.lat, self.lon = hedef_lat, hedef_lon
+
+        elif self.mode == "RTL":
+            mesafe = yatay_mesafe_m(self.lat, self.lon, self.home_lat, self.home_lon)
+            if mesafe > 3.0:
+                # Önce yatayda eve dön.
+                hedef_heading = yon_derece(self.lat, self.lon, self.home_lat, self.home_lon)
+                self._hedefe_dogru_don(hedef_heading, dt)
+                self.ground_speed = self.RTL_HIZ
+                self._ilerle(min(mesafe, self.ground_speed * dt))
+            else:
+                # Eve varıldı, şimdi in.
+                self.ground_speed = 0.0
+                self.alt = max(0.0, self.alt - self.INIS_HIZI * dt)
+                if self.alt <= 0.1:
+                    self.armed = False
+
+        elif self.mode == "LAND":
+            # Bulunduğu yerde iner (yatay hareket yok).
+            self.ground_speed = max(0.0, self.ground_speed - 3.0 * dt)
+            self._ilerle(self.ground_speed * dt)
+            self.alt = max(0.0, self.alt - self.INIS_HIZI * dt)
             if self.alt <= 0.1:
                 self.armed = False
-        d = self.ground_speed * dt
-        self.lat += (d * math.cos(math.radians(self.heading))) / 111320.0
-        self.lon += (d * math.sin(math.radians(self.heading))) / (
-            111320.0 * math.cos(math.radians(self.lat))
-        )
+
         self.battery = max(0.0, self.battery - 0.05 * dt)
+
+    def gps_gurultulu(self):
+        """Gerçek GPS alıcısına benzer, küçük (~<1 m) rastgele konum gürültüsü.
+        Tespit eşiği (100 m) ile karşılaştırıldığında ihmal edilebilir; sadece
+        iz çizgisini hafif kıvrımlı ve gerçekçi gösterir."""
+        jit = 0.0000015  # ~0.15 m
+        return self.lat + random.uniform(-jit, jit), self.lon + random.uniform(-jit, jit)
 
 
 MODE_MAP = {
@@ -75,18 +166,30 @@ def main():
     ap.add_argument("--out", default="127.0.0.1:14560")
     ap.add_argument("--in", dest="inp", default="127.0.0.1:14561")
     ap.add_argument("--rate", type=float, default=10.0)
+    ap.add_argument("--radius", type=float, default=120.0,
+                    help="devriye yarıçapı (metre)")
+    ap.add_argument("--alt", type=float, default=50.0,
+                    help="devriye irtifası (metre)")
     args = ap.parse_args()
 
     out_host, out_port = args.out.split(":")
     tx = UDPSender(out_host, out_port, SYSID, COMPID)
     rx = mavutil.mavlink_connection("udpin:" + args.inp, dialect="common")
 
-    st = DroneState()
+    st = DroneState(radius_m=args.radius)
+    st.target_alt = args.alt
     st.armed = True
     period = 1.0 / args.rate
     last = time.time()
     hb_last = 0.0
-    print(f"[sim] drone başladı, telemetri -> {args.out}, komut <- {args.inp}")
+    durum_last = 0.0
+
+    print("=" * 56)
+    print(" İHA MAVLink Simülatörü")
+    print(f"  telemetri -> {args.out}   komut <- {args.inp}")
+    print(f"  ev noktası: {st.home_lat:.6f}, {st.home_lon:.6f}")
+    print(f"  devriye: yarıçap {args.radius:.0f} m, irtifa {args.alt:.0f} m")
+    print("=" * 56)
 
     while True:
         now = time.time()
@@ -117,13 +220,21 @@ def main():
             )
             hb_last = now
 
+        g_lat, g_lon = st.gps_gurultulu()
         tx.mav.global_position_int_send(
             st.boot_ms,
-            int(st.lat * 1e7), int(st.lon * 1e7),
+            int(g_lat * 1e7), int(g_lon * 1e7),
             int(st.alt * 1000), int(st.alt * 1000),
             0, 0, 0,
             int(st.heading * 100),
         )
+
+        if now - durum_last >= 2.0:
+            print(f"[sim] mod={st.mode:<4} armed={str(st.armed):<5} "
+                  f"irtifa={st.alt:5.1f}m hız={st.ground_speed:4.1f}m/s "
+                  f"batarya=%{st.battery:4.1f}")
+            durum_last = now
+
         time.sleep(period)
 
 

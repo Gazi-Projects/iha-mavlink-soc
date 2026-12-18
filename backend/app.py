@@ -18,12 +18,15 @@ Saldırı: python attacks/inject_land.py --target 127.0.0.1:14561 --cmd LAND
 """
 import argparse
 import asyncio
+import errno
 import hashlib
 import hmac
+import json
 import math
 from contextlib import asynccontextmanager
 import os
 import socket
+import subprocess
 import threading
 import time
 from collections import deque
@@ -69,6 +72,135 @@ class RawSender:
     def send(self, data):
         if data:
             self.sock.sendto(data, self.addr)
+
+
+def son_adresi_takip_et(baglanti):
+    """pymavlink'in udpin (sunucu) modu, paket basina gonderen IP'yi
+    saklamaz (last_address yalnizca broadcast modunda guncellenir).
+    Saldirgan IP'sini yakalayip otomatik engelleyebilmek icin recv()
+    metodunu, adresi de kaydedecek sekilde yeniden tanimliyoruz.
+    """
+    def recv(n=None):
+        try:
+            data, adres = baglanti.port.recvfrom(mavutil.UDP_MAX_PACKET_LEN)
+        except OSError as e:
+            if e.errno in (errno.EAGAIN, errno.EWOULDBLOCK, errno.ECONNREFUSED):
+                return ""
+            raise
+        baglanti.last_address = adres
+        if baglanti.udp_server:
+            baglanti.clients.add(adres)
+            baglanti.clients_last_alive[adres] = time.time()
+        return data
+    baglanti.recv = recv
+
+
+class IpEngelleyici:
+    """Kisa surede tekrarlayan saldiri goren kaynak IP'yi Windows Guvenlik
+    Duvari ile gercekten engeller (netsh advfirewall). Varsayilan kapali;
+    --auto-block ile acilir ve backend'in Yonetici olarak calismasini ister.
+    """
+
+    def __init__(self, enabled=False, esik=3, pencere=5.0):
+        self.enabled = enabled
+        self.esik = esik
+        self.pencere = pencere
+        self.gecmis = {}
+        self.engelli = set()
+
+    def kayit(self, ip):
+        if not self.enabled or not ip or ip == "127.0.0.1" or ip in self.engelli:
+            return False
+        now = time.time()
+        z = self.gecmis.setdefault(ip, [])
+        z.append(now)
+        while z and now - z[0] > self.pencere:
+            z.pop(0)
+        if len(z) >= self.esik:
+            self.engelli.add(ip)
+            self._kural_ekle(ip)
+            return True
+        return False
+
+    def _kural_ekle(self, ip):
+        try:
+            subprocess.run(
+                ["netsh", "advfirewall", "firewall", "add", "rule",
+                 f"name=IHA_SOC_BLOCK_{ip}", "dir=in", "action=block",
+                 f"remoteip={ip}"],
+                capture_output=True, timeout=5, check=False)
+            print(f"[backend] IP engellendi (netsh): {ip}")
+        except Exception as e:
+            print(f"[backend] IP engelleme basarisiz ({ip}): {e}")
+
+    def temizle(self):
+        for ip in list(self.engelli):
+            try:
+                subprocess.run(
+                    ["netsh", "advfirewall", "firewall", "delete", "rule",
+                     f"name=IHA_SOC_BLOCK_{ip}"],
+                    capture_output=True, timeout=5, check=False)
+            except Exception:
+                pass
+        self.engelli.clear()
+
+
+SURICATA_SEV = {1: "KRITIK", 2: "YUKSEK", 3: "ORTA"}
+
+
+def suricata_tail_thread(eve_path):
+    """Bagimsiz bir IDS olan Suricata'nin eve.json log dosyasini canli izler
+    (tail -f gibi) ve 'alert' kayitlarini SOC paneline, backend'in kendi
+    olaylariyla ayni formatta ekler. Suricata'nin gormesi icin ayni
+    trafigi (UDP 14560/14561) gercekten dinliyor olmasi gerekir — bkz.
+    docs/SURICATA.md. Kural dosyasi: suricata/mavlink.rules.
+    """
+    print(f"[backend] Suricata izleniyor: {eve_path}")
+    while not Path(eve_path).exists():
+        time.sleep(1.0)
+    with open(eve_path, "r", encoding="utf-8", errors="ignore") as f:
+        f.seek(0, 2)  # yalnizca BUNDAN SONRA yazilan satirlari oku
+        while True:
+            satir = f.readline()
+            if not satir:
+                time.sleep(0.3)
+                continue
+            satir = satir.strip()
+            if not satir:
+                continue
+            try:
+                kayit = json.loads(satir)
+            except ValueError:
+                continue
+            if kayit.get("event_type") != "alert":
+                continue
+            alert = kayit.get("alert", {})
+            src_ip = kayit.get("src_ip")
+            siddet = SURICATA_SEV.get(alert.get("severity", 2), "ORTA")
+            e = {
+                "zaman": time.strftime("%H:%M:%S"),
+                "tur": f"SURICATA: {alert.get('signature', 'alarm')}",
+                "siddet": siddet,
+                "aciklama": f"Bagimsiz IDS imzasi tetiklendi (sid={alert.get('signature_id')})",
+                "kaynak": f"ip={src_ip}",
+                "mitre": "IDS tespiti (Suricata)",
+            }
+            e["ai"] = ai_rapor(e)
+            STATS["alarm"] += 1
+            EVENT_LOG.appendleft(e)
+            RAW_Q.put({"tip": "olay", "veri": e})
+            ip_engel = STATE.get("ip_engel")
+            if ip_engel and ip_engel.kayit(src_ip):
+                be = {
+                    "zaman": time.strftime("%H:%M:%S"), "tur": "IP ENGELLENDI",
+                    "siddet": "ENGELLENDI",
+                    "aciklama": f"{src_ip} Suricata + tekrarlayan saldiri "
+                                f"nedeniyle Windows Guvenlik Duvari ile engellendi",
+                    "kaynak": f"ip={src_ip}", "mitre": "Savunma: otomatik IP engelleme",
+                }
+                be["ai"] = ai_rapor(be)
+                EVENT_LOG.appendleft(be)
+                RAW_Q.put({"tip": "olay", "veri": be})
 
 
 class ImzaDogrulayici:
@@ -290,14 +422,37 @@ def komut_imzali(msg):
 def bridge_thread(args):
     tele = mavutil.mavlink_connection("udpin:" + args.tele_in, dialect="common")
     cmd = mavutil.mavlink_connection("udpin:" + args.cmd_in, dialect="common")
+    son_adresi_takip_et(tele)
+    son_adresi_takip_et(cmd)
     ph, pp = args.to_panel.split(":")
     dh, dp = args.to_drone.split(":")
     to_panel = RawSender(ph, pp)
     to_drone = RawSender(dh, dp)
     det = Detector(jump_m=args.jump, flood_per_s=args.flood)
     imza_dog = ImzaDogrulayici(SIGNING_KEY)
+    ip_engel = IpEngelleyici(enabled=args.auto_block, esik=args.block_esik,
+                             pencere=args.block_pencere)
+    STATE["ip_engel"] = ip_engel
     son_red = {}   # kaynak -> son "reddedildi" olayı zamanı (olay selini önler)
     print(f"[backend] kopru calisiyor: tele {args.tele_in}, cmd {args.cmd_in}")
+    if args.auto_block:
+        print(f"[backend] otomatik IP engelleme ACIK (esik={args.block_esik}/"
+              f"{args.block_pencere}s) — Yonetici olarak calistirin.")
+
+    def ip_takip_ve_engelle(e, kaynak_ip):
+        """Olayin ciddiyetine gore kaynak IP'yi sayar; esik asilirsa gercekten
+        engeller ve panele ek bir 'IP ENGELLENDI' olayi gonderir."""
+        if e["siddet"] not in ("KRITIK", "YUKSEK") or not kaynak_ip:
+            return
+        if ip_engel.kayit(kaynak_ip):
+            be = det._event("IP ENGELLENDI", "ENGELLENDI",
+                            f"{kaynak_ip} tekrarlayan saldiri nedeniyle "
+                            f"Windows Guvenlik Duvari ile engellendi",
+                            f"ip={kaynak_ip}",
+                            "Savunma: otomatik IP engelleme")
+            be["ai"] = ai_rapor(be)
+            EVENT_LOG.appendleft(be)
+            push({"tip": "olay", "veri": be})
 
     def push(mesaj):
         RAW_Q.put(mesaj)
@@ -331,16 +486,19 @@ def bridge_thread(args):
                 LATEST_TEL["mode"] = MODLAR.get(m.custom_mode, str(m.custom_mode))
                 LATEST_TEL["armed"] = bool(
                     m.base_mode & mavlink2.MAV_MODE_FLAG_SAFETY_ARMED)
+            tele_ip = tele.last_address[0] if tele.last_address else None
             for e in olaylar:
                 STATS["alarm"] += 1
                 e["ai"] = ai_rapor(e)
                 EVENT_LOG.appendleft(e)
                 push({"tip": "olay", "veri": e})
+                ip_takip_ve_engelle(e, tele_ip)
         m = cmd.recv_match(blocking=False)
         if m is not None:
             got = True
             STATS["paket"] += 1
             imza = imza_dog.kontrol(m)
+            cmd_ip = cmd.last_address[0] if cmd.last_address else None
             # SAVUNMA: açıkken yalnızca DOĞRU imzalı komutlar drona iletilir
             if (STATE["defense"] and m.get_type() == "COMMAND_LONG"
                     and imza != "gecerli"):
@@ -355,6 +513,7 @@ def bridge_thread(args):
                     e["ai"] = ai_rapor(e)
                     EVENT_LOG.appendleft(e)
                     push({"tip": "olay", "veri": e})
+                    ip_takip_ve_engelle({**e, "siddet": "KRITIK"}, cmd_ip)
                 continue  # drona GÖNDERME
             to_drone.send(m.get_msgbuf())
             for e in det.on_command(m, imza):
@@ -362,6 +521,7 @@ def bridge_thread(args):
                 e["ai"] = ai_rapor(e)
                 EVENT_LOG.appendleft(e)
                 push({"tip": "olay", "veri": e})
+                ip_takip_ve_engelle(e, cmd_ip)
         if not got:
             time.sleep(0.002)
 
@@ -393,6 +553,22 @@ def events():
 def set_defense(on: bool):
     STATE["defense"] = bool(on)
     return {"defense": STATE["defense"]}
+
+
+@app.get("/blocked")
+def blocked():
+    ip_engel = STATE.get("ip_engel")
+    if not ip_engel:
+        return JSONResponse({"enabled": False, "ips": []})
+    return JSONResponse({"enabled": ip_engel.enabled, "ips": sorted(ip_engel.engelli)})
+
+
+@app.post("/unblock-all")
+def unblock_all():
+    ip_engel = STATE.get("ip_engel")
+    if ip_engel:
+        ip_engel.temizle()
+    return {"ok": True}
 
 
 @app.websocket("/ws")
@@ -436,12 +612,29 @@ def main():
     ap.add_argument("--jump", type=float, default=100.0)
     ap.add_argument("--flood", type=int, default=200)
     ap.add_argument("--port", type=int, default=8000)
+    ap.add_argument("--host", default="127.0.0.1",
+                    help="panel/WS icin dinlenecek arayuz. Iki bilgisayarli "
+                         "LAN demosunda 0.0.0.0 verin.")
+    ap.add_argument("--auto-block", action="store_true",
+                    help="tekrarlayan saldiri goren kaynak IP'yi Windows "
+                         "Guvenlik Duvari ile otomatik engelle (Yonetici gerekir)")
+    ap.add_argument("--block-esik", type=int, default=3,
+                    help="otomatik engelleme icin esik (kac olay)")
+    ap.add_argument("--block-pencere", type=float, default=5.0,
+                    help="otomatik engelleme pencere suresi (saniye)")
+    ap.add_argument("--suricata-eve", default=None,
+                    help="Suricata'nin eve.json log dosyasi yolu; verilirse "
+                         "IDS alarmlari da panele akar (bkz. docs/SURICATA.md)")
     args = ap.parse_args()
 
     t = threading.Thread(target=bridge_thread, args=(args,), daemon=True)
     t.start()
-    print(f"[backend] panel: http://localhost:{args.port}")
-    uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="warning")
+    if args.suricata_eve:
+        ts = threading.Thread(target=suricata_tail_thread,
+                              args=(args.suricata_eve,), daemon=True)
+        ts.start()
+    print(f"[backend] panel: http://localhost:{args.port}  (dinleme: {args.host})")
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
 
 
 if __name__ == "__main__":

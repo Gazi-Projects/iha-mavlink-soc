@@ -74,7 +74,7 @@ Ortadaki köprü hem telemetriyi hem komutları görür:
 ## 📁 Dizin yapısı
 
 ```
-sim/       drone_sim.py     – gerçek MAVLink konuşan hafif drone simülatörü
+sim/       drone_sim.py     – gerçek MAVLink konuşan drone simülatörü (kalkış, dairesel devriye, gerçek RTL navigasyonu)
 attacks/   inject_land.py   – imzasız komut enjeksiyonu (T0855)
            fake_sign.py     – sahte imza / kimlik taklidi (T0855 / T0849)
            spoof_gps.py     – GPS/konum sahteciliği (T0830)
@@ -84,7 +84,11 @@ backend/   app.py           – FastAPI + WebSocket SOC servisi (tespit + imzala
 panel/     index.html       – canlı SOC paneli (tarayıcı)
 tools/     gcs_signed.py    – imzalı komut gönderen meşru operatör
            monitor.py       – bağımsız telemetri/anomali konsolu
-docs/      proje, uygulama, demo, eşleme ve kurulum belgeleri
+           saldiri_menu.py  – etkileşimli saldırgan terminali (demo)
+           ag_ayarla.ps1    – iki bilgisayarlı LAN demosu için güvenlik duvarı kurulumu
+           wireshark/       – hazır MAVLink 2 Wireshark dissector'ı
+suricata/  mavlink.rules    – bağımsız IDS (Suricata) için MAVLink kuralları
+docs/      proje, uygulama, demo, eşleme, kurulum, Wireshark, Suricata ve LAN demo belgeleri
 ```
 
 ## ⚙️ Kurulum
@@ -179,6 +183,36 @@ export LLM_MODEL=...              # örn. gpt-4o-mini
 
 </details>
 
+## 🧪 Gerçek araç entegrasyonları
+
+Simülasyon çekirdeği (sim/backend/panel) korunur; etrafına gerçekten var olan
+güvenlik araçları eklenir — böylece demo yalnızca "kendi kodumuzun ürettiği
+sahte olaylar" değil, endüstri standardı araçlarla da doğrulanmış olur.
+
+| Araç | Ne için | Nasıl |
+|---|---|---|
+| 🦈 **Wireshark** | Ham MAVLink 2 paketlerini, imza baytlarını, flood'u canlı görmek | [docs/WIRESHARK.md](docs/WIRESHARK.md) — hazır dissector: [tools/wireshark/mavlink2.lua](tools/wireshark/mavlink2.lua) |
+| 🧪 **Suricata** | Bağımsız, imza tabanlı IDS ile aynı saldırıyı ayrıca tespit etmek | [docs/SURICATA.md](docs/SURICATA.md) — kurallar: [suricata/mavlink.rules](suricata/mavlink.rules), bağlama: `backend/app.py --suricata-eve <eve.json>` |
+| 🧱 **Windows Güvenlik Duvarı** | Tekrarlayan saldırı gören kaynak IP'yi gerçekten ağdan engellemek | `backend/app.py --auto-block` (bkz. aşağıda) |
+| 💻 **İki bilgisayar (LAN)** | Saldırının gerçekten ağdan geldiği canlı demo | [docs/IKI-BILGISAYAR.md](docs/IKI-BILGISAYAR.md), kurulum: [tools/ag_ayarla.ps1](tools/ag_ayarla.ps1) |
+| ⌨️ **Saldırgan terminali** | Etkileyici, tek ekrandan çok seçenekli canlı saldırı menüsü | `python tools/saldiri_menu.py --target <IP>` |
+
+### Otomatik IP engelleme
+
+`backend/app.py` artık her paketin **gerçek kaynak IP'sini** yakalar (yalnızca
+MAVLink `sysid`'ine değil). `--auto-block` açıldığında, kısa sürede tekrar eden
+kritik/yüksek şiddetli bir saldırının kaynağı **gerçekten** Windows Güvenlik
+Duvarı'na (`netsh advfirewall`) eklenir ve panelde yeşil bir
+**"IP ENGELLENDI"** olayı belirir — bir sonraki paket hedefe hiç ulaşmaz.
+
+```bash
+# Yonetici olarak calistirin (netsh kural ekler)
+python backend/app.py --auto-block --block-esik 3 --block-pencere 5
+```
+
+Sunum sonrası eklenen kuralları kaldırmak için: `POST /unblock-all`
+(veya `curl -X POST http://localhost:8000/unblock-all`).
+
 ## 📚 Dokümanlar
 
 | Belge | İçerik |
@@ -188,6 +222,9 @@ export LLM_MODEL=...              # örn. gpt-4o-mini
 | [DEMO.md](docs/DEMO.md) | Canlı sunum senaryosu |
 | [ESLEME.md](docs/ESLEME.md) | MITRE + ders + BG Rehberi eşlemesi |
 | [WINDOWS-KURULUM.md](docs/WINDOWS-KURULUM.md) | Windows kurulum rehberi |
+| [WIRESHARK.md](docs/WIRESHARK.md) | MAVLink paketlerini Wireshark'ta canlı izleme |
+| [SURICATA.md](docs/SURICATA.md) | Bağımsız IDS (Suricata) entegrasyonu |
+| [IKI-BILGISAYAR.md](docs/IKI-BILGISAYAR.md) | İki bilgisayarlı LAN üzerinden canlı saldırı demosu |
 
 ## 👥 Geliştiriciler
 
