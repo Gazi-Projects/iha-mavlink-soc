@@ -406,7 +406,7 @@ def _llm_rapor(olay, key):
 # ----------------------------- Paylaşılan durum -----------------------------
 EVENT_LOG = deque(maxlen=200)
 LATEST_TEL = {"lat": None, "lon": None, "alt": None, "hdg": None,
-              "mode": None, "armed": None}
+              "mode": None, "armed": None, "batarya": None, "gnss_sat": None}
 RAW_Q = Queue()          # köprü thread'inden -> async yayına
 STATS = {"paket": 0, "alarm": 0, "reddedilen": 0}
 STATE = {"defense": False}   # savunma (MAVLink imzalama) açık/kapalı
@@ -487,6 +487,12 @@ def bridge_thread(args):
                 LATEST_TEL["mode"] = MODLAR.get(m.custom_mode, str(m.custom_mode))
                 LATEST_TEL["armed"] = bool(
                     m.base_mode & mavlink2.MAV_MODE_FLAG_SAFETY_ARMED)
+            elif t == "SYS_STATUS":
+                LATEST_TEL["batarya"] = m.battery_remaining
+                push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
+            elif t == "GPS_RAW_INT":
+                LATEST_TEL["gnss_sat"] = m.satellites_visible
+                push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
             tele_ip = tele.last_address[0] if tele.last_address else None
             for e in olaylar:
                 STATS["alarm"] += 1

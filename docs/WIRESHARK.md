@@ -14,7 +14,11 @@ ne olduğunu" kanıtlar.
    [`tools/wireshark/mavlink2.lua`](../tools/wireshark/mavlink2.lua).
    Bu dosya `pymavlink`'in resmi `mavgen --lang WLua` üretecinin çıktısıdır
    (bkz. aşağıdaki "yeniden üretme" bölümü) — üçüncü parti indirilmiş bir
-   dosya değil, projenin kendi araç zincirinden üretilmiştir.
+   dosya değil, projenin kendi araç zincirinden üretilmiştir. Standart
+   üretece ek olarak, projenin kendi portlarını (**14560, 14561**) da
+   otomatik tanıyacak şekilde iki satır eklendi; bu sayede Wireshark'ta
+   elle "Decode As" yapmaya gerek kalmaz, paketler port açılır açılmaz
+   `MAVLink protocol` olarak görünür.
 
 ## 2) Dissector'ı Wireshark'a tanıtma
 
@@ -33,6 +37,10 @@ ne olduğunu" kanıtlar.
 - Yakalama filtresi: `udp port 14560 or udp port 14561`
   (14560 = drone→backend telemetri, 14561 = operatör/saldırgan→backend komut).
 - Başlatın, sonra bir saldırı çalıştırın (`python attacks/inject_land.py ...`).
+- Not: loopback'te (tek makine demosu) yakalama Yönetici gerektirmez; test
+  ettiğimizde normal kullanıcıyla sorunsuz çalıştı. İki makineli LAN
+  demosunda gerçek ağ kartını dinlerken bazı sistemlerde Yönetici
+  gerekebilir — gerekirse Wireshark'ı "Yönetici olarak çalıştır" ile açın.
 
 ## 4) Demoda ne gösterilecek
 

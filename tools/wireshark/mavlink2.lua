@@ -49313,6 +49313,12 @@ udp_dissector_table:add(14550, mavlink_proto)
 udp_dissector_table:add(14580, mavlink_proto)
 udp_dissector_table:add(18570, mavlink_proto)
 
+-- Iha-mavlink-soc projesinin kendi portlari (backend/app.py varsayilanlari):
+-- 14560 = drone -> backend telemetri, 14561 = operator/saldirgan -> backend komut.
+-- Boylece Wireshark'ta elle "Decode As" yapmaya gerek kalmaz.
+udp_dissector_table:add(14560, mavlink_proto)
+udp_dissector_table:add(14561, mavlink_proto)
+
 -- register common Mavlink TCP ports
 
 DissectorTable.get("tcp.port"):add("5760-5763", mavlink_proto)

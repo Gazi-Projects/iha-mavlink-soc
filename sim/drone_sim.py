@@ -148,7 +148,7 @@ class DroneState:
             if self.alt <= 0.1:
                 self.armed = False
 
-        self.battery = max(0.0, self.battery - 0.05 * dt)
+        self.battery = max(0.0, self.battery - 0.008 * dt)   # ~3.5 saat uçuş
 
     def gps_gurultulu(self):
         """Gerçek GPS alıcısına benzer, küçük (~<1 m) rastgele konum gürültüsü.
@@ -188,6 +188,7 @@ def main():
     period = 1.0 / args.rate
     last = time.time()
     hb_last = 0.0
+    hb_last2 = 0.0
     durum_last = 0.0
 
     print("=" * 56)
@@ -234,6 +235,21 @@ def main():
             0, 0, 0,
             int(st.heading * 100),
         )
+
+        if now - hb_last2 >= 1.0:
+            tx.mav.sys_status_send(
+                0, 0, 0, 200,
+                int(10500 + 39 * st.battery), -1, int(st.battery),
+                0, 0, 0, 0, 0, 0,
+            )
+            sats = 11 + round(2 * math.sin(now / 7.0)) + random.randint(-1, 1)
+            tx.mav.gps_raw_int_send(
+                int(st.boot_ms * 1000), 3,
+                int(g_lat * 1e7), int(g_lon * 1e7), int(st.alt * 1000),
+                65535, 65535, int(st.ground_speed * 100), int(st.heading * 100),
+                max(6, sats),
+            )
+            hb_last2 = now
 
         if now - durum_last >= 2.0:
             print(f"[sim] mod={st.mode:<4} armed={str(st.armed):<5} "

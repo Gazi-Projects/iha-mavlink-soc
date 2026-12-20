@@ -34,19 +34,44 @@ düzeltin veya o kuralı yorum satırı yapın; diğer kurallar bağımsız çal
 
 ## 3) Çalıştırma
 
+> [!WARNING]
+> `-i "Wi-Fi"` gibi **arayüz adıyla** çalıştırmak bu ortamda (Suricata
+> 7.0.10, Windows build 26100+, Npcap 1.80) çöküyor: birkaç başlangıç
+> satırından sonra hiçbir hata basmadan sessizce kapanıyor, Windows Olay
+> Günlüğü'nde (`Get-WinEvent -FilterHashtable @{LogName='Application';
+> ProviderName='Application Error'}`) `suricata.exe` için `msvcrt.dll`
+> içinde `0xc0000005` (access violation) kaydı görülür. Yönetici olarak
+> çalıştırmak bunu çözmez; hem loopback hem gerçek Wi-Fi adaptöründe aynı
+> çöküş yaşanır. **Çözüm:** arayüzü isimle değil, o arayüzün **IP
+> adresiyle** vermek:
+> ```powershell
+> Get-NetIPAddress -AddressFamily IPv4   # kendi arayüz IP'nizi bulun
+> suricata ... -i 10.12.154.211 ...      # isim yerine IP
+> ```
+> `-T` ile sözdizimi testi veya `-r` ile kayıtlı bir `.pcap` okutmak bu
+> sorundan etkilenmez, admin de gerektirmez.
+
 Hedef makinede, backend ve drone simülatörünün dinlediği arayüzde (tek
 makine demosunda loopback, iki makineli LAN demosunda gerçek ağ kartı):
 
 ```powershell
 suricata -c "<suricata-kurulum-dizini>\suricata.yaml" `
-         -i "Wi-Fi" `
+         -i 10.12.154.211 `
          -S "<repo>\suricata\mavlink.rules" `
          -l "<repo>\suricata\log"
 ```
 
-- `-i` : dinlenecek arayüz adı (`Get-NetAdapter` ile görebilirsiniz; tek
-  makine demosunda Npcap'in loopback adaptörünü seçin).
+- `-i` : dinlenecek arayüzün **IP adresi** (`Get-NetIPAddress -AddressFamily
+  IPv4` ile görebilirsiniz — arayüz **adı** değil, yukarıdaki uyarıya bakın).
 - `-l` : log dizini — burada oluşan `eve.json` dosyası backend'e verilecek.
+
+> [!NOTE]
+> `127.0.0.1`'e (loopback) giden trafik gerçek ağ kartından hiç geçmez,
+> Windows onu NIC sürücüsüne uğratmadan doğrudan işler. Tek makinede test
+> ederken saldırı paketini `127.0.0.1` yerine o makinenin gerçek IP'sine
+> göndermek gerekir; yoksa Suricata DNS/TLS gibi gerçek trafiği yakaladığı
+> halde saldırı paketini hiç görmez. Asıl sunumda iki makine kullanıldığı
+> için bu sorun zaten oluşmaz.
 
 > [!TIP]
 > Suricata, varsayılan kurallarının (`suricata.yaml` içindeki
