@@ -18,6 +18,7 @@ Saldırı: python attacks/inject_land.py --target 127.0.0.1:14561 --cmd LAND
 """
 import argparse
 import asyncio
+import atexit
 import errno
 import hashlib
 import hmac
@@ -241,11 +242,47 @@ class ImzaDogrulayici:
     yeniden gönderilen eski imzalı mesajlar (replay) da reddedilir.
 
     Dönüş: "yok" | "gecerli" | "gecersiz" | "tekrar"
+
+    son_zaman, replay korumasının belleğidir. Varsayılan olarak yalnızca
+    RAM'de tutulur — backend yeniden başlarsa sıfırlanır ve o ana kadar
+    görülen en yeni zaman damgası unutulur (eski bir imzalı paket bu kısa
+    pencerede yanlışlıkla "yeni" sayılabilir). durum_dosyasi verilirse bu
+    bellek diske de yazılır ve başlangıçta geri yüklenir.
     """
 
-    def __init__(self, key):
+    def __init__(self, key, durum_dosyasi=None):
         self.key = key
         self.son_zaman = {}
+        self.durum_dosyasi = Path(durum_dosyasi) if durum_dosyasi else None
+        self._son_yazim = 0.0
+        self._yukle()
+
+    def _yukle(self):
+        if not self.durum_dosyasi or not self.durum_dosyasi.exists():
+            return
+        try:
+            veri = json.loads(self.durum_dosyasi.read_text(encoding="utf-8"))
+            for k, v in veri.items():
+                link_id, sysid, compid = (int(x) for x in k.split(","))
+                self.son_zaman[(link_id, sysid, compid)] = v
+            print(f"[backend] replay/tekrar durumu yuklendi: "
+                  f"{self.durum_dosyasi} ({len(self.son_zaman)} kaynak)")
+        except Exception as e:
+            print(f"[backend] UYARI: replay durumu yuklenemedi ({e})")
+
+    def _kaydet(self, zorla=False):
+        if not self.durum_dosyasi:
+            return
+        now = time.time()
+        if not zorla and now - self._son_yazim < 0.5:
+            return  # cok sik diske yazmayi onlemek icin debounce (0.5 sn)
+        self._son_yazim = now
+        try:
+            self.durum_dosyasi.parent.mkdir(parents=True, exist_ok=True)
+            veri = {f"{k[0]},{k[1]},{k[2]}": v for k, v in self.son_zaman.items()}
+            self.durum_dosyasi.write_text(json.dumps(veri), encoding="utf-8")
+        except Exception as e:
+            print(f"[backend] UYARI: replay durumu kaydedilemedi ({e})")
 
     def kontrol(self, msg):
         if not komut_imzali(msg):
@@ -262,6 +299,7 @@ class ImzaDogrulayici:
         if anahtar in self.son_zaman and zaman <= self.son_zaman[anahtar]:
             return "tekrar"
         self.son_zaman[anahtar] = zaman
+        self._kaydet()
         return "gecerli"
 
 
@@ -466,7 +504,8 @@ def bridge_thread(args):
     to_drone = RawSender(dh, dp)
     STATE["relaunch_mav"] = mavlink2.MAVLink(to_drone, srcSystem=1, srcComponent=1)
     det = Detector(jump_m=args.jump, flood_per_s=args.flood)
-    imza_dog = ImzaDogrulayici(SIGNING_KEY)
+    imza_dog = ImzaDogrulayici(SIGNING_KEY, durum_dosyasi=args.imza_durum or None)
+    atexit.register(imza_dog._kaydet, zorla=True)
     ip_engel = IpEngelleyici(enabled=args.auto_block, esik=args.block_esik,
                              pencere=args.block_pencere)
     STATE["ip_engel"] = ip_engel
@@ -730,6 +769,11 @@ def main():
     ap.add_argument("--suricata-eve", default=None,
                     help="Suricata'nin eve.json log dosyasi yolu; verilirse "
                          "IDS alarmlari da panele akar (bkz. docs/SURICATA.md)")
+    ap.add_argument("--imza-durum", default="backend/.durum/imza_durum.json",
+                    help="replay/tekrar korumasi icin son zaman damgalarinin "
+                         "kaydedildigi dosya; backend yeniden baslayinca "
+                         "sifirlanmamasi icin kullanilir. Devre disi birakmak "
+                         "icin bos string verin: --imza-durum=''")
     args = ap.parse_args()
 
     t = threading.Thread(target=bridge_thread, args=(args,), daemon=True)
