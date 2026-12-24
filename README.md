@@ -169,6 +169,12 @@ saldırısına karşı).
 Böylece savunma her komutu değil, **yalnızca gerçekten doğrulanamayanı** engeller.
 Bu, komut enjeksiyonunun (T0855) kök çözümüdür.
 
+Aynı imza doğrulaması artık **telemetri kanalında da** çalışır: drone
+(`sim/drone_sim.py`) gönderdiği tüm telemetriyi aynı anahtarla imzalar;
+savunma açıkken köprü, imzasız/sahte imzalı GPS paketlerini (GPS spoof,
+T0830) panele hiç yansıtmadan düşürür — önceden yalnızca "100 m sıçrama"
+sezgisiyle işaretlenip yine de gösteriliyordu.
+
 > [!NOTE]
 > Anahtar varsayılan olarak demo amaçlı **sabittir** (koda gömülü). Gerçek
 > kullanımda `IHA_SOC_SIGNING_KEY` ortam değişkenini (64 hex karakter = 32

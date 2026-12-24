@@ -463,6 +463,7 @@ def bridge_thread(args):
                              pencere=args.block_pencere)
     STATE["ip_engel"] = ip_engel
     son_red = {}   # kaynak -> son "reddedildi" olayı zamanı (olay selini önler)
+    son_red_tele = {}  # aynısı, telemetri kanalı için
     print(f"[backend] kopru calisiyor: tele {args.tele_in}, cmd {args.cmd_in}")
     if args.auto_block:
         print(f"[backend] otomatik IP engelleme ACIK (esik={args.block_esik}/"
@@ -491,6 +492,11 @@ def bridge_thread(args):
         "gecersiz": "yanlis anahtarla imzali komut dusuruldu (drone korundu)",
         "tekrar": "tekrar gonderilen eski komut dusuruldu (drone korundu)",
     }
+    tele_red_nedeni = {
+        "yok": "imzasiz telemetri/GPS paketi dusuruldu (sahte konum goz ardi edildi)",
+        "gecersiz": "yanlis anahtarla imzali telemetri paketi dusuruldu",
+        "tekrar": "tekrar gonderilen eski telemetri paketi dusuruldu",
+    }
 
     while True:
         got = False
@@ -498,6 +504,24 @@ def bridge_thread(args):
         if m is not None:
             got = True
             STATS["paket"] += 1
+            tele_imza = imza_dog.kontrol(m)
+            # SAVUNMA: açıkken yalnızca DOĞRU imzalı telemetri/GPS işlenir —
+            # GPS spoof (T0830) imzasız/sahte imzalı ise panele hiç yansımaz.
+            if STATE["defense"] and tele_imza != "gecerli":
+                STATS["reddedilen"] += 1
+                src = m.get_srcSystem()
+                tele_ip = tele.last_address[0] if tele.last_address else None
+                now = time.time()
+                if now - son_red_tele.get(src, 0.0) >= 1.0:
+                    son_red_tele[src] = now
+                    e = det._event("SAHTE TELEMETRI REDDEDILDI", "ENGELLENDI",
+                                   tele_red_nedeni[tele_imza], f"sysid={src}",
+                                   "Savunma: MAVLink 2 mesaj imzalama (telemetri)")
+                    e["ai"] = ai_rapor(e)
+                    EVENT_LOG.appendleft(e)
+                    push({"tip": "olay", "veri": e})
+                    ip_takip_ve_engelle({**e, "siddet": "KRITIK"}, tele_ip)
+                continue  # panele GONDERME, islenmesin
             to_panel.send(m.get_msgbuf())
             olaylar, supheli = det.on_telemetry(m)
             t = m.get_type()

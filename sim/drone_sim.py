@@ -9,6 +9,7 @@ gerçekçi, kapalı bir devriye izi görünür (sonsuza kaçan düz bir çizgi y
 """
 import argparse
 import math
+import os
 import random
 import socket
 import time
@@ -22,14 +23,46 @@ COMPID = mavlink2.MAV_COMP_ID_AUTOPILOT1
 M_PER_DEG_LAT = 111320.0
 
 
+def _imza_anahtarini_yukle():
+    """backend/app.py ve tools/gcs_signed.py ile aynı mantık:
+    IHA_SOC_SIGNING_KEY (64 hex karakter) tanımlıysa onu, değilse demo
+    sabit anahtarı kullanır. Üçünde de aynı anahtar olmalı."""
+    hexkey = os.environ.get("IHA_SOC_SIGNING_KEY")
+    if hexkey:
+        try:
+            key = bytes.fromhex(hexkey)
+            if len(key) != 32:
+                raise ValueError(f"anahtar 32 bayt olmali, {len(key)} bayt geldi")
+            return key
+        except ValueError as e:
+            print(f"[sim] UYARI: IHA_SOC_SIGNING_KEY gecersiz ({e}), "
+                  f"demo sabit anahtarina donuluyor.")
+    else:
+        print("[sim] UYARI: IHA_SOC_SIGNING_KEY tanimli degil, demo SABIT "
+              "anahtar kullaniliyor (backend ile ayni olmali).")
+    return bytes([0x01]) * 32
+
+
+SIGNING_KEY = _imza_anahtarini_yukle()
+
+
 class UDPSender:
-    """MAVLink mesajlarini ham UDP soketiyle gonderir (hedef portu bind etmez)."""
+    """MAVLink mesajlarini ham UDP soketiyle gonderir (hedef portu bind etmez).
+
+    Giden tum telemetri MAVLink 2 imzasiyla imzalanir: savunma acikken
+    backend, imzasiz/sahte imzali GPS/telemetri paketlerini (GPS spoof,
+    T0830) gercekten reddedebilsin diye. Saldirganin gercek anahtari
+    bilmedigi icin kendi sahte paketlerini bu imzayla taklit edemez."""
 
     def __init__(self, host, port, sysid, compid):
         self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         self.sock.bind(("0.0.0.0", 0))
         self.addr = (host, int(port))
         self.mav = mavlink2.MAVLink(self, srcSystem=sysid, srcComponent=compid)
+        self.mav.signing.secret_key = SIGNING_KEY
+        self.mav.signing.sign_outgoing = True
+        self.mav.signing.link_id = 0
+        self.mav.signing.timestamp = int(time.time() * 1e5) & 0xFFFFFFFFFFFF
 
     def write(self, data):
         self.sock.sendto(data, self.addr)
