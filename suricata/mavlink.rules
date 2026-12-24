@@ -11,15 +11,30 @@
 #
 # ÖNEMLİ: Devreye almadan önce sözdizimini doğrulayın:
 #   suricata -T -c suricata.yaml -S mavlink.rules
-# özellikle sid:1000002 (byte_test ile imza bitini kontrol eder) Suricata
-# sürümüne göre küçük farklılık gösterebilir.
+#
+# COMMAND_LONG kuralları artık payload uzunluğunu da (offset 1) doğruluyor:
+# MAVLink common.xml'de COMMAND_LONG'un payload'u SABIT 33 bayttır (0x21;
+# 2x uint8 + uint16 + uint8 + 7x float = 33). Bu, msgid'in rastgele bir
+# UDP paketinde tesadüfen eşleşmesini (yanlış pozitif) pratikte imkansız
+# hale getirir.
 
 # COMMAND_LONG (msgid=76=0x4C) komut kanalında görüldü — bilgi amaçlı.
-alert udp any any -> any 14561 (msg:"IHA-SOC MAVLink COMMAND_LONG gorundu (komut kanali)"; content:"|FD|"; offset:0; depth:1; content:"|4C 00 00|"; offset:7; depth:3; classtype:policy-violation; sid:1000001; rev:1;)
+alert udp any any -> any 14561 (msg:"IHA-SOC MAVLink COMMAND_LONG gorundu (komut kanali)"; content:"|FD|"; offset:0; depth:1; content:"|21|"; offset:1; depth:1; content:"|4C 00 00|"; offset:7; depth:3; classtype:policy-violation; sid:1000001; rev:2;)
 
-# Aynı mesaj ama incompat_flags (offset 2) içindeki imza biti (0x01) KAPALI
-# -> imzasız komut, olası komut enjeksiyonu / kimlik taklidi.
-alert udp any any -> any 14561 (msg:"IHA-SOC MAVLink COMMAND_LONG IMZASIZ (olasi komut enjeksiyonu)"; content:"|FD|"; offset:0; depth:1; content:"|4C 00 00|"; offset:7; depth:3; byte_test:1,!&,1,2; classtype:attempted-admin; priority:1; sid:1000002; rev:1;)
+# Aynı mesaj ama incompat_flags (offset 2) içindeki imza biti KAPALI
+# (bayt tam olarak 0x00) -> imzasız komut, olası komut enjeksiyonu /
+# kimlik taklidi.
+#
+# Önceden burada "byte_test:1,!&,1,2" (bitwise AND'in negasyonu)
+# kullanılıyordu; bu operatör Suricata sürümüne göre küçük farklılık
+# gösterebiliyordu (bkz. eski rev:1 notu). Bu demoda backend ve
+# saldırı betikleri incompat_flags'te imza biti (0x01) dışında başka
+# bir bayrak hiç kullanmadığından, "bayrak kapalı" durumu doğrudan
+# "bayt == 0x00" ile eşdeğerdir — bu yüzden daha taşınabilir, tüm
+# Suricata sürümlerinde aynı davranan düz bir içerik eşleşmesine
+# (content) geçildi. Projede incompat_flags'e başka bir bayrak
+# eklenirse bu kural yeniden gözden geçirilmelidir.
+alert udp any any -> any 14561 (msg:"IHA-SOC MAVLink COMMAND_LONG IMZASIZ (olasi komut enjeksiyonu)"; content:"|FD|"; offset:0; depth:1; content:"|21|"; offset:1; depth:1; content:"|00|"; offset:2; depth:1; content:"|4C 00 00|"; offset:7; depth:3; classtype:attempted-admin; priority:1; sid:1000002; rev:2;)
 
 # Keşif: PARAM_REQUEST_LIST (21=0x15), MISSION_REQUEST_LIST (43=0x2B),
 # REQUEST_DATA_STREAM (66=0x42).
@@ -33,4 +48,4 @@ alert udp any any -> any 14560 (msg:"IHA-SOC MAVLink flood/DoS suphesi (yuksek p
 
 # Aynı imzasız/kimlik-taklidi deseni, komut kanalına ek olarak doğrudan
 # drone tarafına (telemetri kanalı) sızdırılırsa yine de yakalansın.
-alert udp any any -> any 14560 (msg:"IHA-SOC MAVLink COMMAND_LONG telemetri kanalinda (anormal)"; content:"|FD|"; offset:0; depth:1; content:"|4C 00 00|"; offset:7; depth:3; classtype:policy-violation; sid:1000007; rev:1;)
+alert udp any any -> any 14560 (msg:"IHA-SOC MAVLink COMMAND_LONG telemetri kanalinda (anormal)"; content:"|FD|"; offset:0; depth:1; content:"|21|"; offset:1; depth:1; content:"|4C 00 00|"; offset:7; depth:3; classtype:policy-violation; sid:1000007; rev:2;)

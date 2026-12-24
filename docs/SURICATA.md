@@ -22,8 +22,7 @@ ettiği gösterilebilir.
 ## 2) Kural dosyasını devreye alma
 
 Depodaki kural dosyası: [`suricata/mavlink.rules`](../suricata/mavlink.rules).
-Devreye almadan önce **mutlaka** sözdizimini doğrulayın (Suricata sürümüne
-göre `byte_test` davranışı küçük farklılık gösterebilir):
+Devreye almadan önce **mutlaka** sözdizimini doğrulayın:
 
 ```powershell
 suricata -T -c "<suricata-kurulum-dizini>\suricata.yaml" -S "<repo>\suricata\mavlink.rules"
@@ -101,6 +100,18 @@ görünür ve `--auto-block` açıksa aynı IP engelleme mekanizmasını tetikle
 4. İsterseniz Suricata'nın terminal çıktısını (`-v` ile) ayrı bir ekranda
    canlı gösterin — "üç bağımsız sistem (backend, Suricata, Wireshark) aynı
    saldırıyı doğruluyor" vurgusu güçlü bir sunum anıdır.
+
+## Kuralların sağlamlığı
+
+`mavlink.rules`, önceden "imzasız komut" kuralında (`sid:1000002`) Suricata
+sürümüne göre davranışı değişebilen bir `byte_test` bitwise negasyonu
+(`!&`) kullanıyordu. Artık bunun yerine incompat_flags baytının tam olarak
+`0x00` olduğunu kontrol eden düz bir `content` eşleşmesi var — bu demoda
+imza biti dışında başka bir bayrak hiç kullanılmadığı için eşdeğer, ama
+tüm Suricata sürümlerinde aynı davranır. COMMAND_LONG kuralları ayrıca
+payload uzunluğunun (offset 1) sabit 33 bayt (`0x21`) olduğunu da
+doğruluyor; bu, msgid'in rastgele bir UDP paketinde tesadüfen eşleşmesini
+pratikte imkansız hale getirir.
 
 ## Sınırlamalar (dürüstçe belirtilmeli)
 
