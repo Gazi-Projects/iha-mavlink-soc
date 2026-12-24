@@ -134,19 +134,27 @@ class IpEngelleyici:
         self.enabled = enabled
         self.esik = esik
         self.pencere = pencere
-        self.gecmis = {}
-        self.engelli = set()
+        self.gecmis = {}            # (sysid, ip) -> [zamanlar] — IP tek basina degil
+        self.engelli = set()        # fiilen engellenen IP'ler
+        self.engelleyen_sysid = {}  # ip -> engele neden olan sysid (raporlama)
 
-    def kayit(self, ip):
+    def kayit(self, ip, sysid=None):
+        """Eşik, aynı IP ARKASINDAKİ AYNI sysid'in tekrarına bakılarak
+        sayılır (IP tek başına değil): aynı NAT/ağ arkasındaki farklı/masum
+        sysid'lerin olayları birbirine karışıp yanlışlıkla o IP'yi
+        engellemez. Fiilen engelleme yine de IP düzeyindedir (Windows
+        Güvenlik Duvarı sysid'i göremez, yalnızca IP/port görür)."""
         if not self.enabled or not ip or ip == "127.0.0.1" or ip in self.engelli:
             return False
+        anahtar = (sysid, ip)
         now = time.time()
-        z = self.gecmis.setdefault(ip, [])
+        z = self.gecmis.setdefault(anahtar, [])
         z.append(now)
         while z and now - z[0] > self.pencere:
             z.pop(0)
         if len(z) >= self.esik:
             self.engelli.add(ip)
+            self.engelleyen_sysid[ip] = sysid
             self._kural_ekle(ip)
             return True
         return False
@@ -517,14 +525,24 @@ def bridge_thread(args):
               f"{args.block_pencere}s) — Yonetici olarak calistirin.")
 
     def ip_takip_ve_engelle(e, kaynak_ip):
-        """Olayin ciddiyetine gore kaynak IP'yi sayar; esik asilirsa gercekten
-        engeller ve panele ek bir 'IP ENGELLENDI' olayi gonderir."""
+        """Olayin ciddiyetine gore (sysid, IP) ciftini sayar; esik asilirsa
+        IP'yi gercekten engeller ve panele ek bir 'IP ENGELLENDI' olayi
+        gonderir. Sayim sysid'e gore ayrildigi icin ayni IP arkasindaki
+        farkli/masum bir sysid'in olaylari bu esige karismaz."""
         if e["siddet"] not in ("KRITIK", "YUKSEK") or not kaynak_ip:
             return
-        if ip_engel.kayit(kaynak_ip):
+        sysid = None
+        kaynak_str = e.get("kaynak", "")
+        if kaynak_str.startswith("sysid="):
+            try:
+                sysid = int(kaynak_str.split("=", 1)[1])
+            except ValueError:
+                sysid = None
+        if ip_engel.kayit(kaynak_ip, sysid=sysid):
+            sysid_metni = f" (sysid={sysid})" if sysid is not None else ""
             be = det._event("IP ENGELLENDI", "ENGELLENDI",
-                            f"{kaynak_ip} tekrarlayan saldiri nedeniyle "
-                            f"Windows Guvenlik Duvari ile engellendi",
+                            f"{kaynak_ip}{sysid_metni} tekrarlayan saldiri "
+                            f"nedeniyle Windows Guvenlik Duvari ile engellendi",
                             f"ip={kaynak_ip}",
                             "Savunma: otomatik IP engelleme")
             be["ai"] = ai_rapor(be)
@@ -704,7 +722,11 @@ def blocked():
     ip_engel = STATE.get("ip_engel")
     if not ip_engel:
         return JSONResponse({"enabled": False, "ips": []})
-    return JSONResponse({"enabled": ip_engel.enabled, "ips": sorted(ip_engel.engelli)})
+    return JSONResponse({
+        "enabled": ip_engel.enabled,
+        "ips": sorted(ip_engel.engelli),
+        "sysid": {ip: ip_engel.engelleyen_sysid.get(ip) for ip in ip_engel.engelli},
+    })
 
 
 @app.post("/unblock-all")
