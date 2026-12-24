@@ -21,6 +21,22 @@ from rich.table import Table
 from rich.prompt import Prompt
 
 ROOT = Path(__file__).resolve().parent.parent
+
+if sys.platform == "win32":
+    # Eski conhost.exe (ör. "Yönetici: Windows PowerShell") pencereleri ANSI
+    # kodlarını varsayılan işlemez; legacy_windows=False ile üretilen renk
+    # kodları bu pencerelerde çıplak "←[31m" gibi görünür. VT işlemeyi burada
+    # açarak aynı pencerede doğru render edilmesini sağlıyoruz. Windows
+    # Terminal zaten VT destekler, bu çağrı orada etkisiz/zararsızdır.
+    import ctypes
+    try:
+        h = ctypes.windll.kernel32.GetStdHandle(-11)  # STD_OUTPUT_HANDLE
+        mode = ctypes.c_uint32()
+        if ctypes.windll.kernel32.GetConsoleMode(h, ctypes.byref(mode)):
+            ctypes.windll.kernel32.SetConsoleMode(h, mode.value | 0x0004)  # ENABLE_VIRTUAL_TERMINAL_PROCESSING
+    except Exception:
+        pass
+
 # legacy_windows=False: eski Windows konsolunun (cp1254 vb.) Türkçe karakter ve
 # pipe/redirect ile çakışan özel render yolunu devre dışı bırakır.
 console = Console(legacy_windows=False)
