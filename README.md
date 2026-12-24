@@ -169,6 +169,17 @@ saldırısına karşı).
 Böylece savunma her komutu değil, **yalnızca gerçekten doğrulanamayanı** engeller.
 Bu, komut enjeksiyonunun (T0855) kök çözümüdür.
 
+> [!NOTE]
+> Anahtar varsayılan olarak demo amaçlı **sabittir** (koda gömülü). Gerçek
+> kullanımda `IHA_SOC_SIGNING_KEY` ortam değişkenini (64 hex karakter = 32
+> bayt) tanımlayın — hem `backend/app.py` hem `tools/gcs_signed.py` aynı
+> değeri okur:
+> ```bash
+> python -c "import secrets; print(secrets.token_hex(32))"   # yeni anahtar üret
+> export IHA_SOC_SIGNING_KEY=...                              # Windows: setx IHA_SOC_SIGNING_KEY ...
+> ```
+> Tanımsızsa her iki araç da uyarı basıp demo sabit anahtarına düşer.
+
 ## 🤖 Yapay zeka olay raporu
 
 Her alarm için **ne oldu / etki / MITRE tekniği / müdahale önerisi** biçiminde

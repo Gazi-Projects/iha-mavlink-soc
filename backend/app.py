@@ -49,10 +49,34 @@ CRITICAL = {
 }
 RECON_MSGS = {"PARAM_REQUEST_LIST", "MISSION_REQUEST_LIST", "REQUEST_DATA_STREAM"}
 
-# Operatör (tools/gcs_signed.py) ile köprünün paylaştığı gizli anahtar.
-# İkisinde de aynı olmalıdır. Demo amaçlı sabit; gerçek sistemde güvenli
-# bir yerde saklanır ve her araca ayrı anahtar verilir.
-SIGNING_KEY = bytes([0x01]) * 32
+def _imza_anahtarini_yukle():
+    """Operatör (tools/gcs_signed.py) ile köprünün paylaştığı gizli anahtar.
+
+    IHA_SOC_SIGNING_KEY ortam değişkeninden (64 hex karakter = 32 bayt)
+    okunur. Tanımlı değilse veya geçersizse demo amaçlı sabit anahtara
+    düşer ve bunu açıkça uyarır — gerçek sistemde anahtar koda gömülmemeli,
+    güvenli bir yerde saklanmalı ve her araca ayrı verilmelidir.
+    """
+    hexkey = os.environ.get("IHA_SOC_SIGNING_KEY")
+    if hexkey:
+        try:
+            key = bytes.fromhex(hexkey)
+            if len(key) != 32:
+                raise ValueError(f"anahtar 32 bayt olmali, {len(key)} bayt geldi")
+            return key
+        except ValueError as e:
+            print(f"[backend] UYARI: IHA_SOC_SIGNING_KEY gecersiz ({e}), "
+                  f"demo sabit anahtarina donuluyor.")
+    else:
+        print("[backend] UYARI: IHA_SOC_SIGNING_KEY tanimli degil, demo SABIT "
+              "anahtar kullaniliyor. Gercek kullanimda: "
+              "python -c \"import secrets;print(secrets.token_hex(32))\" ile "
+              "uretip IHA_SOC_SIGNING_KEY olarak tum araclara (backend, "
+              "gcs_signed.py) ayni degeri tanimlayin.")
+    return bytes([0x01]) * 32
+
+
+SIGNING_KEY = _imza_anahtarini_yukle()
 
 # ArduCopter uçuş modu numaraları (HEARTBEAT.custom_mode)
 MODLAR = {3: "AUTO", 6: "RTL", 9: "LAND"}
