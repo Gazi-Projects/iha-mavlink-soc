@@ -271,35 +271,46 @@ class Detector:
         self.flood_per_s = flood_per_s
         self.guvenilir = None        # son güvenilir konum (lat, lon)
         self.guvenilir_zaman = 0.0
-        self.msg_times = deque()
-        self.flood_active = False
+        self.msg_times = {}          # kaynak (sysid) -> deque(son 1 sn zaman damgaları)
+        self.flood_active = {}       # kaynak -> bool
         self.last_spoof = 0.0
 
     def _event(self, tur, siddet, aciklama, kaynak, mitre):
         return {"zaman": time.strftime("%H:%M:%S"), "tur": tur, "siddet": siddet,
                 "aciklama": aciklama, "kaynak": kaynak, "mitre": mitre}
 
-    def _flood_check(self, src):
+    def flood_check(self, src):
+        """Kaynak (sysid) başına saniyelik hız sayacı. Eşik aşılınca sadece
+        alarm üretmekle kalmaz, akışı GERÇEKTEN kısar: bu çağrı için
+        izin_var=False döner ve çağıran paketi iletmeden düşürür — diğer
+        kaynaklar (ör. gerçek drone telemetrisi) etkilenmeden devam eder.
+
+        Dönüş: (olay|None, izin_var: bool)
+        """
         now = time.time()
-        self.msg_times.append(now)
-        while self.msg_times and now - self.msg_times[0] > 1.0:
-            self.msg_times.popleft()
-        hiz = len(self.msg_times)
-        if hiz > self.flood_per_s and not self.flood_active:
-            self.flood_active = True
-            return self._event("FLOOD/DoS", "YUKSEK",
-                               f"mesaj hizi {hiz}/s esigi ({self.flood_per_s}) asti",
-                               f"sysid={src}", "T0814 Denial of Service")
-        if hiz <= self.flood_per_s * 0.5:
-            self.flood_active = False
-        return None
+        dq = self.msg_times.setdefault(src, deque())
+        dq.append(now)
+        while dq and now - dq[0] > 1.0:
+            dq.popleft()
+        hiz = len(dq)
+        aktif = self.flood_active.get(src, False)
+        olay = None
+        if hiz > self.flood_per_s:
+            if not aktif:
+                self.flood_active[src] = True
+                olay = self._event(
+                    "FLOOD/DoS", "YUKSEK",
+                    f"mesaj hizi {hiz}/s esigi ({self.flood_per_s}) asti, "
+                    f"fazla paket dusuruluyor",
+                    f"sysid={src}", "T0814 Denial of Service")
+            return olay, False
+        if aktif and hiz <= self.flood_per_s * 0.5:
+            self.flood_active[src] = False
+        return None, True
 
     def on_command(self, msg, imza="yok"):
         out = []
         src = msg.get_srcSystem()
-        f = self._flood_check(src)
-        if f:
-            out.append(f)
         t = msg.get_type()
         kaynak = f"sysid={src}"
         if t == "COMMAND_LONG":
@@ -338,9 +349,6 @@ class Detector:
         paket gelmezse (ör. simülatör yeniden başladı) referans sıfırlanır.
         """
         out = []
-        f = self._flood_check(msg.get_srcSystem())
-        if f:
-            out.append(f)
         supheli = False
         if msg.get_type() == "GLOBAL_POSITION_INT":
             lat, lon = msg.lat / 1e7, msg.lon / 1e7
@@ -504,60 +512,79 @@ def bridge_thread(args):
         if m is not None:
             got = True
             STATS["paket"] += 1
-            tele_imza = imza_dog.kontrol(m)
-            # SAVUNMA: açıkken yalnızca DOĞRU imzalı telemetri/GPS işlenir —
-            # GPS spoof (T0830) imzasız/sahte imzalı ise panele hiç yansımaz.
-            if STATE["defense"] and tele_imza != "gecerli":
-                STATS["reddedilen"] += 1
-                src = m.get_srcSystem()
-                tele_ip = tele.last_address[0] if tele.last_address else None
-                now = time.time()
-                if now - son_red_tele.get(src, 0.0) >= 1.0:
-                    son_red_tele[src] = now
-                    e = det._event("SAHTE TELEMETRI REDDEDILDI", "ENGELLENDI",
-                                   tele_red_nedeni[tele_imza], f"sysid={src}",
-                                   "Savunma: MAVLink 2 mesaj imzalama (telemetri)")
-                    e["ai"] = ai_rapor(e)
-                    EVENT_LOG.appendleft(e)
-                    push({"tip": "olay", "veri": e})
-                    ip_takip_ve_engelle({**e, "siddet": "KRITIK"}, tele_ip)
-                continue  # panele GONDERME, islenmesin
-            to_panel.send(m.get_msgbuf())
-            olaylar, supheli = det.on_telemetry(m)
-            t = m.get_type()
-            if t == "GLOBAL_POSITION_INT":
-                lat, lon = round(m.lat / 1e7, 6), round(m.lon / 1e7, 6)
-                if supheli:
-                    push({"tip": "sahte_konum", "veri": {"lat": lat, "lon": lon}})
-                else:
-                    LATEST_TEL["lat"], LATEST_TEL["lon"] = lat, lon
-                    LATEST_TEL["alt"] = round(m.relative_alt / 1000.0, 1)
-                    LATEST_TEL["hdg"] = None if m.hdg == 65535 else m.hdg / 100.0
-                    push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
-            elif (t == "HEARTBEAT" and m.get_srcSystem() == 1
-                  and m.type == mavlink2.MAV_TYPE_QUADROTOR):
-                LATEST_TEL["mode"] = MODLAR.get(m.custom_mode, str(m.custom_mode))
-                LATEST_TEL["armed"] = bool(
-                    m.base_mode & mavlink2.MAV_MODE_FLAG_SAFETY_ARMED)
-            elif t == "SYS_STATUS":
-                LATEST_TEL["batarya"] = m.battery_remaining
-                push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
-            elif t == "GPS_RAW_INT":
-                LATEST_TEL["gnss_sat"] = m.satellites_visible
-                push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
+            src = m.get_srcSystem()
             tele_ip = tele.last_address[0] if tele.last_address else None
-            for e in olaylar:
+            f_olay, izin_var = det.flood_check(src)
+            if f_olay:
                 STATS["alarm"] += 1
-                e["ai"] = ai_rapor(e)
-                EVENT_LOG.appendleft(e)
-                push({"tip": "olay", "veri": e})
-                ip_takip_ve_engelle(e, tele_ip)
+                f_olay["ai"] = ai_rapor(f_olay)
+                EVENT_LOG.appendleft(f_olay)
+                push({"tip": "olay", "veri": f_olay})
+                ip_takip_ve_engelle(f_olay, tele_ip)
+            if not izin_var:
+                STATS["reddedilen"] += 1  # flood: fazla paket dusuruldu
+            else:
+                tele_imza = imza_dog.kontrol(m)
+                # SAVUNMA: açıkken yalnızca DOĞRU imzalı telemetri/GPS işlenir —
+                # GPS spoof (T0830) imzasız/sahte imzalı ise panele hiç yansımaz.
+                if STATE["defense"] and tele_imza != "gecerli":
+                    STATS["reddedilen"] += 1
+                    now = time.time()
+                    if now - son_red_tele.get(src, 0.0) >= 1.0:
+                        son_red_tele[src] = now
+                        e = det._event("SAHTE TELEMETRI REDDEDILDI", "ENGELLENDI",
+                                       tele_red_nedeni[tele_imza], f"sysid={src}",
+                                       "Savunma: MAVLink 2 mesaj imzalama (telemetri)")
+                        e["ai"] = ai_rapor(e)
+                        EVENT_LOG.appendleft(e)
+                        push({"tip": "olay", "veri": e})
+                        ip_takip_ve_engelle({**e, "siddet": "KRITIK"}, tele_ip)
+                else:
+                    to_panel.send(m.get_msgbuf())
+                    olaylar, supheli = det.on_telemetry(m)
+                    t = m.get_type()
+                    if t == "GLOBAL_POSITION_INT":
+                        lat, lon = round(m.lat / 1e7, 6), round(m.lon / 1e7, 6)
+                        if supheli:
+                            push({"tip": "sahte_konum", "veri": {"lat": lat, "lon": lon}})
+                        else:
+                            LATEST_TEL["lat"], LATEST_TEL["lon"] = lat, lon
+                            LATEST_TEL["alt"] = round(m.relative_alt / 1000.0, 1)
+                            LATEST_TEL["hdg"] = None if m.hdg == 65535 else m.hdg / 100.0
+                            push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
+                    elif (t == "HEARTBEAT" and m.get_srcSystem() == 1
+                          and m.type == mavlink2.MAV_TYPE_QUADROTOR):
+                        LATEST_TEL["mode"] = MODLAR.get(m.custom_mode, str(m.custom_mode))
+                        LATEST_TEL["armed"] = bool(
+                            m.base_mode & mavlink2.MAV_MODE_FLAG_SAFETY_ARMED)
+                    elif t == "SYS_STATUS":
+                        LATEST_TEL["batarya"] = m.battery_remaining
+                        push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
+                    elif t == "GPS_RAW_INT":
+                        LATEST_TEL["gnss_sat"] = m.satellites_visible
+                        push({"tip": "telemetri", "veri": dict(LATEST_TEL)})
+                    for e in olaylar:
+                        STATS["alarm"] += 1
+                        e["ai"] = ai_rapor(e)
+                        EVENT_LOG.appendleft(e)
+                        push({"tip": "olay", "veri": e})
+                        ip_takip_ve_engelle(e, tele_ip)
         m = cmd.recv_match(blocking=False)
         if m is not None:
             got = True
             STATS["paket"] += 1
-            imza = imza_dog.kontrol(m)
             cmd_ip = cmd.last_address[0] if cmd.last_address else None
+            f_olay, izin_var = det.flood_check(m.get_srcSystem())
+            if f_olay:
+                STATS["alarm"] += 1
+                f_olay["ai"] = ai_rapor(f_olay)
+                EVENT_LOG.appendleft(f_olay)
+                push({"tip": "olay", "veri": f_olay})
+                ip_takip_ve_engelle(f_olay, cmd_ip)
+            if not izin_var:
+                STATS["reddedilen"] += 1  # flood: fazla paket dusuruldu
+                continue
+            imza = imza_dog.kontrol(m)
             # SAVUNMA: açıkken yalnızca DOĞRU imzalı komutlar drona iletilir
             if (STATE["defense"] and m.get_type() == "COMMAND_LONG"
                     and imza != "gecerli"):

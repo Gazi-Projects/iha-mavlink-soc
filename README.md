@@ -144,7 +144,7 @@ Tarayıcıda **http://localhost:8000** adresini açın. Panelin sağ üstündeki
 | 🎭 Sahte imza / kimlik taklidi | `fake_sign.py` | T0855 / T0849 Masquerading | Bütünlük | İmzanın anahtarla doğrulanması |
 | 📡 GPS spoof | `spoof_gps.py` | T0830 Adversary-in-the-Middle | Bütünlük | Girdi/sensör doğrulama |
 | 🔍 Keşif | `recon.py` | T0888 Remote System Information Discovery | Gizlilik | En az yetki |
-| 🌊 Flood / DoS | `flood.py` | T0814 Denial of Service | Erişilebilirlik | Hız sınırlama / anomali |
+| 🌊 Flood / DoS | `flood.py` | T0814 Denial of Service | Erişilebilirlik | Kaynak başına hız sınırlama (gerçekten düşürülür) |
 
 Tam eşleme (ders konuları ve BG Rehberi tedbir alanları ile birlikte):
 [docs/ESLEME.md](docs/ESLEME.md)
