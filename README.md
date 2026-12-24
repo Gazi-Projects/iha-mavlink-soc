@@ -63,16 +63,19 @@ flowchart LR
     P["📊 SOC paneli<br/><code>panel/index.html</code>"]
     A["☠️ Saldırganlar<br/><code>attacks/*.py</code>"]
 
-    D <-- MAVLink --> B
+    D <-- "imzalı telemetri" --> B
     G -- "imzalı komut" --> B
-    A -. "imzasız / sahte" .-> B
+    A -. "imzasız / sahte / flood" .-> B
     B -- WebSocket --> P
 ```
 
 Ortadaki köprü hem telemetriyi hem komutları görür:
 
 - kural tabanlı tespit yapar,
-- savunma açıkken **imzasız komutları drona iletmeden reddeder**, imzalı meşru komutları geçirir,
+- savunma açıkken **imzasız/sahte komutları ve imzasız/sahte telemetriyi (GPS spoof) drona ve panele iletmeden reddeder**, imzalı meşru trafiği geçirir,
+- her kaynağın mesaj hızını ayrı ayrı izler; flood/DoS eşiği aşılınca fazla paketi **gerçekten düşürür** (yalnızca alarm değil),
+- tekrar (replay) koruması için görülen son zaman damgalarını diske yazar — backend yeniden başlasa da sıfırlanmaz,
+- tekrarlayan saldırı kaynağını (sysid + IP ikilisiyle, yanlış pozitifi azaltacak şekilde) Windows Güvenlik Duvarı ile gerçekten engelleyebilir,
 - her alarm için yapay zeka destekli olay raporu üretir,
 - tüm olayları WebSocket üzerinden panele aktarır.
 
@@ -249,6 +252,24 @@ Sunum sonrası eklenen kuralları kaldırmak için: `POST /unblock-all`
 | [AYSE-KURULUM.md](docs/AYSE-KURULUM.md) | Hedef/SOC makinesi (Ayşe): kurulum, sunum günü komutları, demo akışı ve anlatım |
 | [MELIH-SALDIRGAN.md](docs/MELIH-SALDIRGAN.md) | Saldırgan/operatör makinesi (Melih): kurulum, saldırı komutları, demo akışı ve anlatım |
 | [IKI-BILGISAYAR.md](docs/IKI-BILGISAYAR.md) | İki bilgisayarlı LAN üzerinden canlı saldırı demosu |
+
+## ⚠️ Bilinen sınırlılıklar
+
+Sunum sonrası giderilenler:
+
+- ~~Telemetri kanalında imza denetimi yok~~ → artık imzalı, savunma açıkken GPS spoof gerçekten reddediliyor.
+- ~~Flood tespiti yalnızca alarm üretiyor~~ → artık kaynak başına hız sınırlanıp fazla paket düşürülüyor.
+- ~~Replay koruması bellek içi, restart'ta sıfırlanıyor~~ → artık diske yazılıp geri yükleniyor.
+- ~~Auto-block yalnızca IP tabanlı~~ → artık sysid + IP ikilisiyle ilişkilendiriliyor.
+- ~~İmza anahtarı koda gömülü~~ → artık `IHA_SOC_SIGNING_KEY` ortam değişkeninden okunabiliyor.
+- ~~Suricata kuralları sürüme bağımlı `byte_test` kullanıyordu~~ → taşınabilir `content` eşlemesine geçildi.
+
+Hâlâ açık olanlar:
+
+- **Gizlilik yok.** İmza bütünlük/kimlik doğrular, trafiği şifrelemez; aynı ağdaki biri telemetriyi ve komutları okuyabilir.
+- **Simülasyon fiziği basit.** Dairesel devriye + düz RTL/LAND modeli; gerçek bir otopilot/firmware'in PID/sensör gürültüsü/denge dinamiklerini taşımaz.
+- **Demo tek anahtarlıdır.** `IHA_SOC_SIGNING_KEY` tüm araçlara aynı anahtarı verir; gerçek bir dağıtımda her araca ayrı anahtar ve anahtar yenileme (rotation) gerekir.
+- **Suricata kuralları hâlâ ham bayt kalıbına dayanır**, gerçek bir MAVLink ayrıştırıcısı değildir; mesaj yapısı/offseti değişirse kurallar da güncellenmelidir.
 
 ## 👥 Geliştiriciler
 
