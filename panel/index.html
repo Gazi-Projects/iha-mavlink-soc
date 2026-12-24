@@ -223,6 +223,7 @@
       <label class="tgl"><input type="checkbox" id="def"><span></span></label>
       <span class="defstate" id="defstate">PASİF</span>
     </div>
+    <button class="ibtn" id="relaunchBtn" type="button" title="Drone zeminde kaldıysa yeniden kaldır (operatör yetkisi)">YENİDEN KALKIŞ</button>
     <div class="chip ok" id="gpschip"><span class="dot"></span><span id="gpstxt">GPS KORUMASI: DEVREDE</span></div>
     <a class="ibtn" href="/events" target="_blank" title="Ham olay verisi (JSON)">
       <svg class="i" viewBox="0 0 24 24"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></a>
@@ -648,6 +649,12 @@ function setDefense(on, logla){
 $("def").onchange=async()=>{
   try{ const r=await fetch("/defense?on="+$("def").checked,{method:"POST"}); setDefense((await r.json()).defense,true); }
   catch(e){ setDefense(!$("def").checked,false); }
+};
+$("relaunchBtn").onclick=async()=>{
+  try{
+    await fetch("/relaunch",{method:"POST"});
+    addLog({tur:"OPERATOR",siddet:"ORTA",aciklama:"Yeniden kalkış komutu gönderildi (operatör yetkisi)"});
+  }catch(e){}
 };
 async function updateStats(){
   try{

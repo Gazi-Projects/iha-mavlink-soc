@@ -74,6 +74,9 @@ class RawSender:
         if data:
             self.sock.sendto(data, self.addr)
 
+    def write(self, data):
+        self.send(data)
+
 
 def son_adresi_takip_et(baglanti):
     """pymavlink'in udpin (sunucu) modu, paket basina gonderen IP'yi
@@ -429,6 +432,7 @@ def bridge_thread(args):
     dh, dp = args.to_drone.split(":")
     to_panel = RawSender(ph, pp)
     to_drone = RawSender(dh, dp)
+    STATE["relaunch_mav"] = mavlink2.MAVLink(to_drone, srcSystem=1, srcComponent=1)
     det = Detector(jump_m=args.jump, flood_per_s=args.flood)
     imza_dog = ImzaDogrulayici(SIGNING_KEY)
     ip_engel = IpEngelleyici(enabled=args.auto_block, esik=args.block_esik,
@@ -562,6 +566,23 @@ def events():
 def set_defense(on: bool):
     STATE["defense"] = bool(on)
     return {"defense": STATE["defense"]}
+
+
+@app.post("/relaunch")
+def relaunch():
+    """Operatör yetkisiyle drone'u yeniden kaldırır (örn. LAND/RTL sonrası
+    zeminde kalmışsa). Köprü, komutu savunma denetiminden bağımsız olarak
+    doğrudan drona iletir; gerçek bir saha operasyonunda böyle bir eylem
+    yetkili erişim ve denetim gerektirir, burada demo kolaylığı için anlıktır.
+    """
+    mav = STATE.get("relaunch_mav")
+    if mav is None:
+        return JSONResponse({"ok": False, "hata": "kopru henuz hazir degil"},
+                             status_code=503)
+    mav.command_long_send(
+        1, mavlink2.MAV_COMP_ID_AUTOPILOT1,
+        mavlink2.MAV_CMD_NAV_TAKEOFF, 0, 0, 0, 0, 0, 0, 0, 0)
+    return {"ok": True}
 
 
 @app.get("/blocked")

@@ -211,6 +211,10 @@ def main():
                 if cmd == mavlink2.MAV_CMD_COMPONENT_ARM_DISARM:
                     st.armed = bool(msg.param1 >= 0.5)
                     print(f"[sim] ARM/DISARM -> armed={st.armed}")
+                elif cmd == mavlink2.MAV_CMD_NAV_TAKEOFF:
+                    st.armed = True
+                    st.mode = "AUTO"
+                    print("[sim] YENIDEN KALKIS -> mod=AUTO, armed=True")
                 elif cmd in MODE_MAP:
                     st.mode = MODE_MAP[cmd]
                     print(f"[sim] komut -> mod={st.mode}")
